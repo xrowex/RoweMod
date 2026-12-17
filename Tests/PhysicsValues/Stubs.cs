@@ -19,6 +19,15 @@ namespace rowemod
     }
     public static class Menu
     {
+        // This fixture has no Unity layout events. Read the current preset list on demand.
+        internal sealed class BrowserList<T> where T : class
+        {
+            private readonly Func<string, T> load;
+            internal BrowserList(Func<string, T> load) => this.load = load;
+            internal T Get(string folder = null) => load(folder);
+            internal void Invalidate() { }
+        }
+
         public static UnityEngine.GUIStyle UiMutedWrappedStyle, UiSearchFieldStyle, UiRowButtonSelectedStyle, UiRowButtonStyle, redButtonStyle;
         public static float EffectiveUiScale = 1;
         public static Dictionary<string, float> Edits = new();

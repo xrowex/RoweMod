@@ -103,6 +103,12 @@ namespace rowemod.Mods
 
             if (gamepad.buttonEast.wasPressedThisFrame)
             {
+                if (TrickMods.CalibrationOpen)
+                {
+                    TrickMods.SetCalibration(false);
+                    return;
+                }
+
                 if (TrickAnimationEditor.TryCloseControllerPicker() || TrickMods.TryCloseControllerPicker())
                 {
                     Menu.ResetControllerNavigation();
@@ -118,7 +124,7 @@ namespace rowemod.Mods
             bool rightShoulderPressed = ReadReleaseGatedPress(gamepad.rightShoulder.ReadValue(), ref rightShoulderHeld);
             bool leftTriggerPressed = ReadReleaseGatedPress(gamepad.leftTrigger.ReadValue(), ref leftTriggerHeld);
             bool rightTriggerPressed = ReadReleaseGatedPress(gamepad.rightTrigger.ReadValue(), ref rightTriggerHeld);
-            if (!pickerOpen)
+            if (!pickerOpen && !TrickMods.CalibrationOpen)
             {
                 if (leftShoulderPressed)
                     Menu.SelectPreviousVisibleTab();
@@ -171,6 +177,7 @@ namespace rowemod.Mods
                 ref nextHorizontalRepeatTime,
                 Menu.AdjustControllerFocusedControl);
 
+            if (TrickMods.CalibrationOpen) return;
             float scrollInput = gamepad.rightStick.ReadValue().y;
             if (Mathf.Abs(scrollInput) >= StickDeadzone)
                 Menu.AdjustControllerScroll(-scrollInput * ScrollSpeed * Time.unscaledDeltaTime);

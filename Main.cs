@@ -18,16 +18,17 @@ using Il2CppSteamworks;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
 
-[assembly: MelonInfo(typeof(rowemod.Main), "rowemod", "3.3.27", "rowe & nolew & holo & 8bitt", null)]
+[assembly: MelonInfo(typeof(rowemod.Main), "rowemod", "3.3.28", "rowe & nolew & holo & 8bitt", null)]
 [assembly: MelonGame("Mash Games", "BMX Streets")]
 [assembly: HarmonyDontPatchAll]
 namespace rowemod
 {
     public class Main : MelonMod
     {
-        public const string ModVersion = "3.3.27";
+        public const string ModVersion = "3.3.28";
         private static readonly bool EnablePieMenu = true;
         public static bool playableSceneLoaded = false;
+        private static GUI.WindowFunction _menuWindow;
         public static bool IsGameMainMenuActive = true;
         public static bool IsGameplayInputActive = false;
         private Coroutine _currentVehicleCheckCoroutine;
@@ -43,6 +44,7 @@ namespace rowemod
         private static bool _showPrivacyDisclaimerConfirmation = false;
         private static bool _runtimeContributionsReleased = true;
         private static global::HarmonyLib.Harmony _roweModHarmony;
+        internal static global::HarmonyLib.Harmony StudioHarmony => _roweModHarmony;
 
 
         public override void OnEarlyInitializeMelon()
@@ -243,6 +245,7 @@ namespace rowemod
             ReplayCameraLight.OnSceneInitialized();
             GraphicsEnvironmentController.OnSceneInitialized();
             Menu.NotifySceneInitialized();
+            TrickCalibrationRuntime.Clear();
             ControllerMenuInput.OnSceneInitialized();
             if (EnablePieMenu)
                 PieMenu.OnSceneInitialized();
@@ -319,6 +322,10 @@ namespace rowemod
         
         public override void OnUpdate()
         {
+            MainMenuLauncher.SetVisible(_startupAccessGranted && !_showPrivacyDisclaimer &&
+                !SteamUserManager.LastAccessDeniedByBan && RemoteKillSwitched.isModEnabled &&
+                IsGameMainMenuActive && !IsGameplayInputActive && !playableSceneLoaded && !isOpen &&
+                !RuntimeAnimationStudio.IsOpen);
             if (SteamUserManager.LastAccessDeniedByBan)
             {
                 StockRiderBody.Release();
@@ -346,6 +353,7 @@ namespace rowemod
             }
 
             RuntimeAnimationStudio.Update();
+            TrickCalibrationRuntime.Tick();
 
             // Keep RoweMod's dedicated pie action scoped to live gameplay and resolve
             // GameLoopManager's exact legacy OpenReplay listener once when needed.
@@ -481,6 +489,7 @@ namespace rowemod
 
         private static void ReleaseRuntimeContributions()
         {
+            TrickCalibrationRuntime.Clear();
             if (RuntimeAnimationStudio.IsOpen && (!_startupAccessGranted || !RemoteKillSwitched.isModEnabled)) RuntimeAnimationStudio.CloseNow();
             StudioRuntimePlayer.Restore();
             if (!RemoteKillSwitched.isModEnabled)
@@ -569,8 +578,6 @@ namespace rowemod
                 return;
             }
 
-            DrawMainMenuLauncher();
-            
             if (isOpen)
             {
                 if (RemoteKillSwitched.isModEnabled)
@@ -584,7 +591,7 @@ namespace rowemod
                         Menu.HandleWindowDrag();
                         // The sidebar owns the RoweMod identity and version. Keep the title strip
                         // visually quiet so the same version is not shown twice.
-                        Menu.windowRect = GUI.Window(0, Menu.windowRect, (GUI.WindowFunction)Menu.DrawMenu,
+                        Menu.windowRect = GUI.Window(0, Menu.windowRect, _menuWindow ??= (GUI.WindowFunction)Menu.DrawMenu,
                             string.Empty, Menu.windowStyle);
                         TrickMods.DrawTrickPickerPopup();
                         TrickAnimationEditor.DrawAnimationSourcePickerPopup();
@@ -607,46 +614,6 @@ namespace rowemod
 
             if (isOpen && !ObjectDropper.IsPlacementMode)
                 RoweModCursor.Draw();
-        }
-
-        private static void DrawMainMenuLauncher()
-        {
-            if (!RemoteKillSwitched.isModEnabled || isOpen)
-                return;
-
-            if (!IsGameMainMenuActive || IsGameplayInputActive || playableSceneLoaded)
-                return;
-
-            const float buttonWidth = 170f;
-            const float buttonHeight = 36f;
-            const float marginRight = 36f;
-            const float marginTop = 122f;
-
-            Rect buttonRect = new Rect(
-                Mathf.Max(16f, Screen.width - buttonWidth - marginRight),
-                marginTop,
-                buttonWidth,
-                buttonHeight);
-
-            GUIStyle buttonStyle = Menu.UiPillActiveStyle ?? Menu.UiButtonStyle ?? GUI.skin.button;
-            if (GUI.Button(buttonRect, "Open RoweMod", buttonStyle) || IsMainMenuLauncherPressed(buttonRect))
-            {
-                Log.Msg("Main menu RoweMod launcher clicked.");
-                OpenRoweModMenu();
-            }
-            buttonRect.y += buttonHeight + 8;
-            if (GUI.Button(buttonRect, "Animation Studio", buttonStyle)) RuntimeAnimationStudio.Open();
-        }
-
-        private static bool IsMainMenuLauncherPressed(Rect buttonRect)
-        {
-            Mouse mouse = Mouse.current;
-            if (mouse == null || !mouse.leftButton.wasPressedThisFrame)
-                return false;
-
-            Vector2 mousePosition = mouse.position.ReadValue();
-            Vector2 guiPosition = new Vector2(mousePosition.x, Screen.height - mousePosition.y);
-            return buttonRect.Contains(guiPosition);
         }
 
         private static void DrawPrivacyDisclaimer()
@@ -899,6 +866,7 @@ namespace rowemod
 
         public override void OnDeinitializeMelon()
         {
+            MainMenuLauncher.Destroy();
             RuntimeAnimationStudio.CloseNow();
             StudioRuntimePlayer.Restore();
             _unityExplorerCursorCompatibilityEnabled = false;
@@ -913,6 +881,7 @@ namespace rowemod
             ReplayInputPatch.Cleanup();
             PegSparks.Cleanup();
             ObjectDropper.Shutdown();
+            TrickCalibrationRuntime.Clear();
             ControllerMenuInput.Shutdown();
             RoweModCursor.Cleanup();
             Config.FlushPendingSave();

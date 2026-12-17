@@ -117,6 +117,23 @@ namespace rowemod.Mods
         }
 
 
+        private static readonly BrowserList<List<string>> PresetList = new(_ =>
+        {
+            var names = ClothingPreset.GetAvailablePresets();
+            if (!names.Exists(name => string.Equals(name, "DefaultPreset", StringComparison.OrdinalIgnoreCase)))
+            {
+                Directory.CreateDirectory(ClothingPreset.presetDirectory);
+                ClothingPreset.Save(new ClothingPreset { Name = "DefaultPreset" });
+                names.Add("DefaultPreset");
+            }
+            return names;
+        });
+
+        private static readonly BrowserList<string[]> Models = new(path =>
+            Directory.Exists(path) ? Directory.GetFiles(path, "*.model", SearchOption.AllDirectories) : Array.Empty<string>());
+        private static readonly BrowserList<string[]> Materials = new(path =>
+            Directory.Exists(path) ? Directory.GetFiles(path, "*.material", SearchOption.AllDirectories) : Array.Empty<string>());
+
         public static void DrawCharacterTab()
         {
             float paneHeight = GetContentPaneHeight(160f);
@@ -198,86 +215,47 @@ namespace rowemod.Mods
                 if (!string.IsNullOrWhiteSpace(_newPresetName))
                 {
                     SaveCurrentPreset(_newPresetName);
+                    PresetList.Invalidate();
                     _newPresetName = ""; // Clear input field after saving
                     GUI.FocusControl(null);
                 }
             }
             GUILayout.EndHorizontal();
 
-            List<string> availablePresets = ClothingPreset.GetAvailablePresets();
-
-            ClothingPreset defaultPreset = ClothingPreset.Load("DefaultPreset");
-            if (defaultPreset == null ||
-                defaultPreset.ModelPaths == null ||
-                defaultPreset.MaterialPaths == null ||
-                defaultPreset.ModelPaths.Count > 0 ||
-                defaultPreset.MaterialPaths.Count > 0)
+            var availablePresets = PresetList.Get();
+            _selectedPresetIndex = Mathf.Clamp(_selectedPresetIndex, 0, availablePresets.Count - 1);
+            _presetScroll = GUILayout.BeginScrollView(
+                _presetScroll,
+                false,
+                true,
+                GUILayout.ExpandWidth(true),
+                GUILayout.MinHeight(72f * Menu.EffectiveUiScale),
+                GUILayout.MaxHeight(180f * Menu.EffectiveUiScale));
+            for (int i = 0; i < availablePresets.Count; i++)
             {
-                defaultPreset = new ClothingPreset
+                GUILayout.BeginHorizontal();
+                GUIStyle presetStyle = i == _selectedPresetIndex ? UiRowButtonSelectedStyle : UiRowButtonStyle;
+                if (Menu.ControllerButton($"character_preset_{availablePresets[i]}", availablePresets[i], presetStyle,
+                        GUILayout.Height(36f * Menu.EffectiveUiScale)))
                 {
-                    Name = "DefaultPreset",
-                    ModelPaths = new Dictionary<Slot, string>(),
-                    MaterialPaths = new Dictionary<Slot, string>()
-                };
-                ClothingPreset.Save(defaultPreset);
+                    _selectedPresetIndex = i;
+                    MelonCoroutines.Start(LoadPreset(availablePresets[_selectedPresetIndex]));
+                }
+
+                if (!string.Equals(availablePresets[i], "DefaultPreset", StringComparison.OrdinalIgnoreCase) &&
+                    Menu.ControllerButton($"delete_character_preset_{availablePresets[i]}", "X", Menu.redButtonStyle,
+                        GUILayout.Width(36f * Menu.EffectiveUiScale), GUILayout.Height(36f * Menu.EffectiveUiScale)))
+                {
+                    ClothingPreset.Delete(availablePresets[i]);
+                    if (i == _selectedPresetIndex) _selectedPresetIndex = 0;
+                    PresetList.Invalidate();
+                }
+
+                GUILayout.EndHorizontal();
+
             }
 
-            availablePresets.Add(defaultPreset.Name);
-
-            if (availablePresets.Count > 0)
-            {
-                _selectedPresetIndex = Mathf.Clamp(_selectedPresetIndex, 0, availablePresets.Count - 1);
-
-                if (availablePresets.Count == 1)
-                {
-                    _selectedPresetIndex = 0;
-                    MelonCoroutines.Start(LoadPreset(availablePresets[0]));
-                }
-                
-                if (!availablePresets.Contains(defaultPreset.Name))
-                {
-                    availablePresets.Add(defaultPreset.Name);
-                }
-
-
-                if (availablePresets.Count > 0)
-                {
-                    // The preset list owns the full pane width. It previously shared a horizontal
-                    // row with Save Preset, squeezing names and delete buttons into a narrow box.
-                    _presetScroll = GUILayout.BeginScrollView(
-                        _presetScroll,
-                        false,
-                        true,
-                        GUILayout.ExpandWidth(true),
-                        GUILayout.MinHeight(72f * Menu.EffectiveUiScale),
-                        GUILayout.MaxHeight(180f * Menu.EffectiveUiScale));
-                    for (int i = 0; i < availablePresets.Count; i++)
-                    {
-                        GUILayout.BeginHorizontal();
-                        GUIStyle presetStyle = i == _selectedPresetIndex ? UiRowButtonSelectedStyle : UiRowButtonStyle;
-                        if (Menu.ControllerButton($"character_preset_{availablePresets[i]}", availablePresets[i], presetStyle,
-                                GUILayout.Height(36f * Menu.EffectiveUiScale)))
-                        {
-                            _selectedPresetIndex = i;
-                            MelonCoroutines.Start(LoadPreset(availablePresets[_selectedPresetIndex]));
-                        }
-
-                        if (availablePresets[i] != "DefaultPreset" &&
-                            Menu.ControllerButton($"delete_character_preset_{availablePresets[i]}", "X", Menu.redButtonStyle,
-                                GUILayout.Width(36f * Menu.EffectiveUiScale), GUILayout.Height(36f * Menu.EffectiveUiScale)))
-                        {
-                            ClothingPreset.Delete(availablePresets[i]);
-                            if (i == _selectedPresetIndex) _selectedPresetIndex = 0;
-                            break;
-                        }
-
-                        GUILayout.EndHorizontal();
-
-                    }
-
-                    GUILayout.EndScrollView();
-                }
-            }
+            GUILayout.EndScrollView();
             EndPane();
 
         }
@@ -510,13 +488,13 @@ namespace rowemod.Mods
             if (inModelsTab)
             {
                 // List all *.model files in this slot’s folder
-                foreach (string file in Directory.GetFiles(slotPath, "*.model", SearchOption.AllDirectories))
+                foreach (string file in Models.Get(slotPath))
                 {
                     string buttonText = Path.GetFileNameWithoutExtension(file);
                     if (Menu.ControllerButton($"character_model_{file}", buttonText, UiRowButtonStyle,
                             GUILayout.Height(36f * Menu.EffectiveUiScale)))
                     {
-                        ReplaceModel(slot, file);;
+                        ReplaceModel(slot, file);
                     }
                 }
             }
@@ -527,7 +505,7 @@ namespace rowemod.Mods
                     && Directory.Exists(modelDirectory))
                 {
                     string[] materialFiles =
-                        Directory.GetFiles(modelDirectory, "*.material", SearchOption.AllDirectories);
+                        Materials.Get(modelDirectory);
                     if (materialFiles.Length == 0)
                     {
                         GUILayout.Label("No materials found in this model's directory.", labelStyle);

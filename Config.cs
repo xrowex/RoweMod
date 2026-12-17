@@ -725,6 +725,7 @@ namespace rowemod
         public static PegSparksSettings pegSparksSettings = new PegSparksSettings();
         public static BikeOnlyStanceSettings bikeOnlyStanceSettings = new BikeOnlyStanceSettings();
         public static ManualIkPoseSettings manualIkPoseSettings = new ManualIkPoseSettings();
+        public static TrickCalibration trickCalibration = new();
         public static TrickAnimationDebugSettings trickAnimationDebugSettings = new TrickAnimationDebugSettings();
         public static PredictionLabSettings predictionLabSettings = new PredictionLabSettings();
         public static bool disclaimerAccepted = false;
@@ -751,6 +752,7 @@ namespace rowemod
             public PegSparksSettings pegSparksSettingsData { get; set; }
             public BikeOnlyStanceSettings bikeOnlyStanceSettingsData { get; set; }
             public ManualIkPoseSettings manualIkPoseSettingsData { get; set; }
+            public TrickCalibration trickCalibrationData { get; set; }
             public TrickAnimationDebugSettings trickAnimationDebugSettingsData { get; set; }
             public PredictionLabSettings predictionLabSettingsData { get; set; }
             public bool disclaimerAccepted { get; set; }
@@ -875,6 +877,7 @@ namespace rowemod
                     pegSparksSettingsData = pegSparksSettings,
                     bikeOnlyStanceSettingsData = bikeOnlyStanceSettings,
                     manualIkPoseSettingsData = manualIkPoseSettings,
+                    trickCalibrationData = trickCalibration,
                     trickAnimationDebugSettingsData = trickAnimationDebugSettings,
                     predictionLabSettingsData = predictionLabSettings,
                     disclaimerAccepted = disclaimerAccepted,
@@ -1081,6 +1084,8 @@ namespace rowemod
                 migratedBikeOnlyStanceEnabled = true;
                 Log.Msg("[BikeOnlyStance] Migrated bike-only stance to enabled; hold LS switching restored.");
             }
+            trickCalibration = jsonData.trickCalibrationData ?? new TrickCalibration();
+            trickCalibration.Normalize();
             trickAnimationDebugSettings = jsonData.trickAnimationDebugSettingsData ?? new TrickAnimationDebugSettings();
             predictionLabSettings = jsonData.predictionLabSettingsData ?? new PredictionLabSettings();
             if (trickAnimationDebugSettings.overrides == null)

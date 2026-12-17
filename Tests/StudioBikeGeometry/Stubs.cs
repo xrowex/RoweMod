@@ -15,16 +15,26 @@ namespace UnityEngine
         public static Vector3 forward => new(0, 0, 1);
         public Vector3 normalized => From(NVector.Normalize(N));
         public float magnitude => N.Length();
+        public float sqrMagnitude => N.LengthSquared();
         public static Vector3 operator +(Vector3 a, Vector3 b) => From(a.N + b.N);
         public static Vector3 operator -(Vector3 a, Vector3 b) => From(a.N - b.N);
+        public static Vector3 operator -(Vector3 a) => From(-a.N);
         public static Vector3 operator *(Vector3 a, float f) => From(a.N * f);
         public static Vector3 operator /(Vector3 a, float f) => From(a.N / f);
         public static float Dot(Vector3 a, Vector3 b) => NVector.Dot(a.N, b.N);
+        public static Vector3 Scale(Vector3 a, Vector3 b) => From(a.N * b.N);
+        public static Vector3 ProjectOnPlane(Vector3 value, Vector3 normal) => value - normal * (Dot(value, normal) / normal.sqrMagnitude);
+        public static float SignedAngle(Vector3 from, Vector3 to, Vector3 axis)
+        {
+            float angle = MathF.Acos(Math.Clamp(Dot(from.normalized, to.normalized), -1, 1)) * 180 / MathF.PI;
+            return angle * (NVector.Dot(axis.N, NVector.Cross(from.N, to.N)) < 0 ? -1 : 1);
+        }
     }
     public struct Quaternion
     {
         internal NQuaternion N;
         public static Quaternion identity => new() { N = NQuaternion.Identity };
+        public static Quaternion AngleAxis(float angle, Vector3 axis) => new() { N = NQuaternion.CreateFromAxisAngle(axis.normalized.N, angle * MathF.PI / 180) };
         public static Quaternion Euler(float x, float y, float z) => new() { N =
             NQuaternion.CreateFromAxisAngle(NVector.UnitY, y * MathF.PI / 180) *
             NQuaternion.CreateFromAxisAngle(NVector.UnitX, x * MathF.PI / 180) *
@@ -32,6 +42,19 @@ namespace UnityEngine
         public static Quaternion operator *(Quaternion a, Quaternion b) => new() { N = a.N * b.N };
         public static Vector3 operator *(Quaternion a, Vector3 b) => Vector3.From(NVector.Transform(b.N, a.N));
         public static Quaternion Inverse(Quaternion q) => new() { N = NQuaternion.Inverse(q.N) };
+        public Vector3 eulerAngles
+        {
+            get
+            {
+                var right = this * Vector3.right;
+                var up = this * Vector3.up;
+                var forward = this * Vector3.forward;
+                float x = MathF.Asin(Math.Clamp(-forward.y, -1f, 1f));
+                float y = MathF.Atan2(forward.x, forward.z);
+                float z = MathF.Atan2(right.y, up.y);
+                return new Vector3(x, y, z) * (180f / MathF.PI);
+            }
+        }
         public static Quaternion Slerp(Quaternion a, Quaternion b, float f) => new() { N = NQuaternion.Slerp(a.N, b.N, Math.Clamp(f, 0, 1)) };
         public static Quaternion FromToRotation(Vector3 a, Vector3 b)
         {

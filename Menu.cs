@@ -67,6 +67,7 @@ namespace rowemod
         {
             get
             {
+                if (stylesInitialized) return _initializedUiScale;
                 float configuredScale = misc.menuScale > 0f ? misc.menuScale : 1f;
                 float userScale = _appliedMenuScale > 0f ? _appliedMenuScale : configuredScale;
                 float automaticScale = Mathf.Clamp(Mathf.Sqrt(Mathf.Max(1f, Screen.height) / 1080f), 0.90f, 1.25f);
@@ -75,6 +76,8 @@ namespace rowemod
         }
 
         public static float EffectiveUiScale => UiScale;
+        internal static Color Accent => uiAccentColor;
+        internal static void DrawStickMarker(Rect rect) => DrawTintedTexture(rect, toggleKnobTexture, Color.white);
         public static bool StylesNeedRefresh =>
             !stylesInitialized || _initializedScreenHeight != Screen.height;
 
@@ -126,7 +129,6 @@ namespace rowemod
         public static GUIStyle tabBarStyle;
         public static GUIStyle subtleLabelStyle;
         public static GUIStyle pageTitleStyle;
-        private static GUIStyle pageEyebrowStyle;
         public static GUIStyle panelStyle;
         public static GUIStyle panelAltStyle;
         public static GUIStyle toolbarStyle;
@@ -148,7 +150,6 @@ namespace rowemod
         private static Texture2D activeTabBackground;
         private static Texture2D accentColorTexture;
         private static Texture2D tricksTabIndicatorTexture;
-        private static Texture2D tabIndicatorTexture;
         private static Texture2D toggleCapsuleMaskTexture;
         private static Texture2D toggleKnobTexture;
         private static readonly List<Texture2D> generatedStyleTextures = new List<Texture2D>();
@@ -414,7 +415,8 @@ namespace rowemod
             return Mathf.Max(220f, windowRect.width - GetContentX() - UiOuterPadding);
         }
 
-        public static float ActiveContentWidth => GetContentWidth();
+        private static float ScrollbarGutter => Mathf.Max(16f, 18f * UiScale);
+        public static float ActiveContentWidth => GetContentWidth() - ScrollbarGutter;
         internal static float ActiveScrollOffset => scrollOffset;
 
         private static Rect GetContentVisibleRect()
@@ -507,7 +509,7 @@ namespace rowemod
         {
             try
             {
-                if (IsTrickMappingContentActive())
+                if (IsTrickMappingContentActive() && !TrickMods.CalibrationOpen)
                 {
                     scrollOffset = 0f;
                     return;
@@ -538,13 +540,13 @@ namespace rowemod
             bool beganArea = false;
             bool beganVertical = false;
             Rect visibleArea = Rect.zero;
-            bool drawGrindPoseScrollbar = false;
+            bool drawScrollbar = false;
             try
             {
                 HandleScrolling();
                 visibleArea = GetContentVisibleRect();
                 float visibleAreaHeight = visibleArea.height;
-                float contentWidth = visibleArea.width;
+                float contentWidth = visibleArea.width - ScrollbarGutter;
                 viewHeight = visibleAreaHeight;
                 GUI.BeginGroup(visibleArea);
                 beganGroup = true;
@@ -572,9 +574,7 @@ namespace rowemod
                     scrollViewHeight = Mathf.Max(visibleAreaHeight, contentEndRect.yMax + 2f);
 
                 scrollOffset = Mathf.Clamp(scrollOffset, 0f, Mathf.Max(0f, scrollViewHeight - viewHeight));
-                drawGrindPoseScrollbar = string.IsNullOrWhiteSpace(_menuSearch) &&
-                    _selectedPage == MenuPage.GrindPoses &&
-                    scrollViewHeight > viewHeight + 1f;
+                drawScrollbar = scrollViewHeight > viewHeight + 1f;
             }
             catch (Exception ex)
             {
@@ -598,9 +598,9 @@ namespace rowemod
                     GUI.EndGroup();
             }
 
-            if (drawGrindPoseScrollbar)
+            if (drawScrollbar)
             {
-                float scrollbarWidth = Mathf.Max(14f, 14f * UiScale);
+                float scrollbarWidth = GUI.skin.verticalScrollbar.fixedWidth;
                 Rect scrollbarRect = new Rect(
                     visibleArea.xMax - scrollbarWidth,
                     visibleArea.y,
@@ -621,9 +621,36 @@ namespace rowemod
             DrawAreaNavigation();
         }
 
+        // Keep filesystem work off the IMGUI hot path. Refresh between frames so
+        // Layout and Repaint see the same rows even if a file changes externally.
+        internal sealed class BrowserList<T> where T : class
+        {
+            private readonly Func<string, T> load;
+            private T items;
+            private string lastFolder;
+            private float refreshAt;
+
+            internal BrowserList(Func<string, T> load) => this.load = load;
+
+            internal void Invalidate() => refreshAt = 0f;
+
+            internal T Get(string folder = null)
+            {
+                if (items == null || (Event.current.type == EventType.Layout &&
+                    (lastFolder != folder || Time.unscaledTime >= refreshAt)))
+                {
+                    items = load(folder);
+                    lastFolder = folder;
+                    refreshAt = Time.unscaledTime + 2f;
+                }
+                return items;
+            }
+        }
+
         public static void NotifyMenuOpened()
         {
             _motorTuningNeedsRefresh = true;
+            RuntimeVehicleTuneResetSupport.OnVehiclePageOpened();
             EnsureNavigationInitialized();
             ResetControllerNavigation(false, true);
             if (_selectedPage == MenuPage.GraphicsSceneLights)
@@ -830,69 +857,52 @@ namespace rowemod
             }
         }
 
-        private sealed class MenuSkinScope : IDisposable
+        private static GUISkin _menuSkin;
+
+        // Setting individual properties rebuilds the Unity skin on every IMGUI event.
+        // Prepare one private copy per style revision and restore the caller's skin on exit.
+        private readonly struct MenuSkinScope : IDisposable
         {
-            private readonly GUIStyle previousButton;
-            private readonly GUIStyle previousBox;
-            private readonly GUIStyle previousLabel;
-            private readonly GUIStyle previousTextField;
-            private readonly GUIStyle previousToggle;
-            private readonly GUIStyle previousHorizontalSlider;
-            private readonly GUIStyle previousHorizontalSliderThumb;
+            private readonly GUISkin previous;
 
             public MenuSkinScope()
             {
-                if (GUI.skin == null)
-                    return;
-
-                previousButton = GUI.skin.button;
-                previousBox = GUI.skin.box;
-                previousLabel = GUI.skin.label;
-                previousTextField = GUI.skin.textField;
-                previousToggle = GUI.skin.toggle;
-                previousHorizontalSlider = GUI.skin.horizontalSlider;
-                previousHorizontalSliderThumb = GUI.skin.horizontalSliderThumb;
-
-                if (highQualityButtonStyle != null)
-                    GUI.skin.button = highQualityButtonStyle;
-                if (panelStyle != null)
-                    GUI.skin.box = panelStyle;
-                else if (sectionCardStyle != null)
-                    GUI.skin.box = sectionCardStyle;
-                if (labelStyle != null)
-                    GUI.skin.label = labelStyle;
-                if (textFieldStyle != null)
-                    GUI.skin.textField = textFieldStyle;
-                if (toggleStyle != null)
-                    GUI.skin.toggle = toggleStyle;
-                if (horizontalSliderStyle != null)
-                    GUI.skin.horizontalSlider = horizontalSliderStyle;
-                if (horizontalSliderThumbStyle != null)
-                    GUI.skin.horizontalSliderThumb = horizontalSliderThumbStyle;
+                previous = GUI.skin;
+                if (_menuSkin == null && previous != null)
+                {
+                    var skin = UnityEngine.Object.Instantiate(previous);
+                    skin.hideFlags = HideFlags.HideAndDontSave;
+                    skin.button = highQualityButtonStyle;
+                    skin.box = panelStyle;
+                    skin.label = labelStyle;
+                    skin.textField = textFieldStyle;
+                    skin.toggle = toggleStyle;
+                    skin.horizontalSlider = horizontalSliderStyle;
+                    skin.horizontalSliderThumb = horizontalSliderThumbStyle;
+                    float width = Mathf.Max(9f, Mathf.Round(10f * UiScale));
+                    var track = new GUIStyle(skin.verticalScrollbar);
+                    var thumb = new GUIStyle(skin.verticalScrollbarThumb);
+                    track.fixedWidth = thumb.fixedWidth = width;
+                    track.border = new RectOffset(4, 4, 4, 4);
+                    thumb.border = new RectOffset(4, 4, 4, 4);
+                    track.normal.background = track.hover.background = track.active.background =
+                        MakeStyleRoundedTex(16, 16, uiBackgroundColor, 4, 0);
+                    thumb.normal.background = MakeStyleRoundedTex(16, 16,
+                        Color.Lerp(uiBorderColor, uiTextMutedColor, 0.4f), 4, 0);
+                    thumb.hover.background = MakeStyleRoundedTex(16, 16, uiTextMutedColor, 4, 0);
+                    thumb.active.background = MakeStyleRoundedTex(16, 16, uiAccentColor, 4, 0);
+                    skin.verticalScrollbar = track;
+                    skin.verticalScrollbarThumb = thumb;
+                    _menuSkin = skin;
+                }
+                if (_menuSkin != null) GUI.skin = _menuSkin;
             }
 
             public void Dispose()
             {
-                if (GUI.skin == null)
-                    return;
-
-                if (previousButton != null)
-                    GUI.skin.button = previousButton;
-                if (previousBox != null)
-                    GUI.skin.box = previousBox;
-                if (previousLabel != null)
-                    GUI.skin.label = previousLabel;
-                if (previousTextField != null)
-                    GUI.skin.textField = previousTextField;
-                if (previousToggle != null)
-                    GUI.skin.toggle = previousToggle;
-                if (previousHorizontalSlider != null)
-                    GUI.skin.horizontalSlider = previousHorizontalSlider;
-                if (previousHorizontalSliderThumb != null)
-                    GUI.skin.horizontalSliderThumb = previousHorizontalSliderThumb;
+                GUI.skin = previous;
             }
         }
-
 
         //-------------------------------------------------------------------
         // STYLES
@@ -928,6 +938,9 @@ namespace rowemod
             try
             {
                 stylesInitialized = false;
+                if (_menuSkin != null)
+                    UnityEngine.Object.Destroy(_menuSkin);
+                _menuSkin = null;
                 ReleaseGeneratedStyleTextures();
 
                 if (_uiFont == null)
@@ -954,34 +967,30 @@ namespace rowemod
                     uiAccentColor,
                     0.18f);
                 uiAccentTextColor = GetAccessibleTextColor(uiAccentColor);
-                uiBackgroundColor = new Color(0.043f, 0.055f, 0.078f, 0.995f); // #0B0E14
-                uiSidebarColor = new Color(0.051f, 0.067f, 0.094f, 0.995f);    // #0D1118
-                uiPanelColor = new Color(0.078f, 0.102f, 0.137f, 0.995f);       // #141A23
-                uiPanelHoverColor = new Color(0.102f, 0.141f, 0.188f, 1f);
-                uiPanelAltColor = new Color(0.063f, 0.082f, 0.114f, 1f);        // #10151D
-                uiBorderColor = new Color(0.165f, 0.204f, 0.259f, 0.96f);       // #2A3442
-                uiTextPrimaryColor = new Color(0.957f, 0.965f, 0.973f, 1f);     // #F4F6F8
-                uiTextMutedColor = new Color(0.667f, 0.710f, 0.765f, 1f);       // #AAB5C3
+                uiBackgroundColor = new Color(0.059f, 0.063f, 0.078f, 1f);
+                uiSidebarColor = new Color(0.086f, 0.090f, 0.110f, 1f);
+                uiPanelColor = new Color(0.115f, 0.122f, 0.145f, 1f);
+                uiPanelHoverColor = new Color(0.190f, 0.202f, 0.239f, 1f);
+                uiPanelAltColor = new Color(0.096f, 0.102f, 0.122f, 1f);
+                uiBorderColor = new Color(0.210f, 0.224f, 0.260f, 1f);
+                uiTextPrimaryColor = new Color(0.965f, 0.970f, 0.985f, 1f);
+                uiTextMutedColor = new Color(0.725f, 0.747f, 0.804f, 1f);
                 uiDangerColor = new Color(0.345f, 0.102f, 0.137f, 0.98f);
                 uiDangerHoverColor = new Color(0.435f, 0.133f, 0.176f, 1f);
                 uiDangerActiveColor = new Color(0.275f, 0.075f, 0.106f, 1f);
 
                 backgroundTexture = MakeStyleRoundedTex(64, 64, uiBackgroundColor, 14, 1, uiBorderColor);
-                roundedButtonNormal = MakeStyleRoundedTex(48, 36, new Color(0.063f, 0.082f, 0.114f, 1f), 9, 1, uiBorderColor);
-                roundedButtonHover = MakeStyleRoundedTex(48, 36, new Color(0.102f, 0.141f, 0.188f, 1f), 9, 1, new Color(0.27f, 0.34f, 0.43f, 1f));
-                activeTabBackground = MakeStyleRoundedTex(48, 40,
-                    Color.Lerp(uiPanelColor, uiAccentColor, 0.16f),
-                    9,
-                    1,
-                    Color.Lerp(uiBorderColor, uiAccentColor, 0.48f));
+                roundedButtonNormal = MakeStyleRoundedTex(48, 36, new Color(0.155f, 0.167f, 0.20f, 1f), 7, 0);
+                roundedButtonHover = MakeStyleRoundedTex(48, 36, uiPanelHoverColor, 7, 1, uiBorderColor);
+                activeTabBackground = MakeStyleRoundedTex(48, 40, Color.Lerp(uiPanelColor, uiAccentColor, 0.19f), 7, 0);
                 accentColorTexture = MakeStyleTex(2, 2, uiAccentColor);
-                tabIndicatorTexture = MakeStyleTex(2, 2, uiAccentColor);
                 tricksTabIndicatorTexture = MakeStyleTex(2, 2, new Color(0.24f, 0.82f, 0.42f, 1f));
                 toggleCapsuleMaskTexture = MakeStyleCapsuleTex(96, 52, Color.white, 0, Color.clear);
                 toggleKnobTexture = MakeStyleCircleTex(64, new Color(0.96f, 0.97f, 1f, 1f), 1, new Color(0f, 0f, 0f, 0.45f));
                 _circleTex = toggleKnobTexture;
 
                 windowStyle = new GUIStyle(GUI.skin.window);
+                windowStyle.border = new RectOffset(14, 14, 14, 14);
                 windowStyle.normal.background = backgroundTexture;
                 windowStyle.onNormal.background = backgroundTexture;
                 windowStyle.hover.background = backgroundTexture;
@@ -1007,7 +1016,7 @@ namespace rowemod
 
                 subtleLabelStyle = new GUIStyle(labelStyle);
                 subtleLabelStyle.normal.textColor = uiTextMutedColor;
-                subtleLabelStyle.fontSize = Mathf.RoundToInt(12f * UiScale);
+                subtleLabelStyle.fontSize = Mathf.RoundToInt(13f * UiScale);
 
                 sectionHeaderStyle = new GUIStyle(labelStyle);
                 sectionHeaderStyle.fontStyle = FontStyle.Bold;
@@ -1017,12 +1026,6 @@ namespace rowemod
                 pageTitleStyle.fontSize = Mathf.RoundToInt(28f * UiScale);
                 pageTitleStyle.fontStyle = FontStyle.Bold;
                 pageTitleStyle.alignment = TextAnchor.MiddleLeft;
-
-                pageEyebrowStyle = new GUIStyle(labelStyle);
-                pageEyebrowStyle.fontSize = Mathf.RoundToInt(11f * UiScale);
-                pageEyebrowStyle.fontStyle = FontStyle.Bold;
-                pageEyebrowStyle.normal.textColor = uiAccentColor;
-                pageEyebrowStyle.alignment = TextAnchor.MiddleLeft;
 
                 rowLabelStyle = new GUIStyle(labelStyle);
                 rowLabelStyle.richText = true;
@@ -1120,28 +1123,20 @@ namespace rowemod
                 miniButtonStyle.margin = new RectOffset(2, 2, 0, 0);
 
                 tabButtonStyle = new GUIStyle(highQualityButtonStyle);
-                Color sideTabBorder = Color.Lerp(uiBorderColor, uiSidebarColor, 0.42f);
-                tabButtonStyle.normal.background = MakeStyleRoundedTex(48, 40,
-                    Color.Lerp(uiSidebarColor, uiPanelAltColor, 0.68f), 9, 1, sideTabBorder);
-                tabButtonStyle.hover.background = MakeStyleRoundedTex(48, 40,
-                    uiPanelHoverColor, 9, 1, Color.Lerp(uiBorderColor, uiTextMutedColor, 0.18f));
-                tabButtonStyle.active.background = MakeStyleRoundedTex(48, 40,
-                    Color.Lerp(uiPanelHoverColor, Color.black, 0.12f), 9, 1, uiBorderColor);
+                tabButtonStyle.normal.background = null;
+                tabButtonStyle.hover.background = roundedButtonHover;
+                tabButtonStyle.active.background = activeTabBackground;
                 tabButtonStyle.normal.textColor = uiTextMutedColor;
                 tabButtonStyle.hover.textColor = uiTextPrimaryColor;
                 tabButtonStyle.active.textColor = uiTextPrimaryColor;
                 tabButtonStyle.padding = new RectOffset(16, 10, 6, 6);
-                tabButtonStyle.fontSize = Mathf.RoundToInt(14f * UiScale);
+                tabButtonStyle.fontSize = Mathf.RoundToInt(15f * UiScale);
                 tabButtonStyle.alignment = TextAnchor.MiddleLeft;
 
-                activeTabButtonStyle = new GUIStyle(tabButtonStyle);
-                activeTabButtonStyle.normal.background = activeTabBackground;
-                activeTabButtonStyle.hover.background = activeTabBackground;
-                activeTabButtonStyle.active.background = activeTabBackground;
-                activeTabButtonStyle.normal.textColor = uiTextPrimaryColor;
-                activeTabButtonStyle.hover.textColor = Color.white;
-                activeTabButtonStyle.active.textColor = uiTextPrimaryColor;
-                activeTabButtonStyle.fontStyle = FontStyle.Bold;
+                activeTabButtonStyle = new GUIStyle(pillActiveButtonStyle);
+                activeTabButtonStyle.alignment = tabButtonStyle.alignment;
+                activeTabButtonStyle.fontSize = tabButtonStyle.fontSize;
+                activeTabButtonStyle.padding = tabButtonStyle.padding;
                 tricksActiveTabButtonStyle = new GUIStyle(tabButtonStyle);
                 tricksActiveTabButtonStyle.normal.background = activeTabBackground;
                 tricksActiveTabButtonStyle.hover.background = activeTabBackground;
@@ -1153,30 +1148,10 @@ namespace rowemod
 
                 subTabButtonStyle = new GUIStyle(tabButtonStyle);
                 subTabButtonStyle.alignment = TextAnchor.MiddleCenter;
-                subTabButtonStyle.padding = new RectOffset(12, 12, 8, 5);
-                subTabButtonStyle.border = new RectOffset(9, 9, 9, 1);
-                subTabButtonStyle.normal.background = MakeStyleTopRoundedTabTex(64, 42,
-                    Color.Lerp(uiPanelAltColor, uiPanelColor, 0.18f), 10, 1, uiBorderColor);
-                subTabButtonStyle.hover.background = MakeStyleTopRoundedTabTex(64, 42,
-                    uiPanelHoverColor, 10, 1, Color.Lerp(uiBorderColor, uiTextMutedColor, 0.18f));
-                subTabButtonStyle.active.background = MakeStyleTopRoundedTabTex(64, 42,
-                    Color.Lerp(uiPanelHoverColor, Color.black, 0.10f), 10, 1, uiBorderColor);
-                subTabButtonStyle.normal.textColor = uiTextMutedColor;
-                subTabButtonStyle.hover.textColor = uiTextPrimaryColor;
-                subTabButtonStyle.active.textColor = uiTextPrimaryColor;
-
+                subTabButtonStyle.padding = new RectOffset(2, 2, 0, 0);
+                subTabButtonStyle.fontSize = Mathf.RoundToInt(14f * UiScale);
                 subTabActiveButtonStyle = new GUIStyle(subTabButtonStyle);
-                Color activeSubTabColor = Color.Lerp(uiPanelColor, uiAccentColor, 0.13f);
-                Color activeSubTabBorder = Color.Lerp(uiBorderColor, uiAccentColor, 0.52f);
-                subTabActiveButtonStyle.normal.background = MakeStyleTopRoundedTabTex(64, 42,
-                    activeSubTabColor, 10, 1, activeSubTabBorder);
-                subTabActiveButtonStyle.hover.background = MakeStyleTopRoundedTabTex(64, 42,
-                    Color.Lerp(activeSubTabColor, Color.white, 0.05f), 10, 1, uiAccentColor);
-                subTabActiveButtonStyle.active.background = MakeStyleTopRoundedTabTex(64, 42,
-                    Color.Lerp(activeSubTabColor, Color.black, 0.10f), 10, 1, activeSubTabBorder);
                 subTabActiveButtonStyle.normal.textColor = uiTextPrimaryColor;
-                subTabActiveButtonStyle.hover.textColor = Color.white;
-                subTabActiveButtonStyle.active.textColor = uiTextPrimaryColor;
                 subTabActiveButtonStyle.fontStyle = FontStyle.Bold;
 
                 redButtonStyle = new GUIStyle(highQualityButtonStyle);
@@ -1189,7 +1164,7 @@ namespace rowemod
                 redButtonStyle.active.textColor = uiTextPrimaryColor;
 
                 sectionCardStyle = new GUIStyle(GUI.skin.box);
-                sectionCardStyle.normal.background = MakeStyleRoundedTex(64, 64, uiPanelColor, 12, 1, uiBorderColor);
+                sectionCardStyle.normal.background = MakeStyleRoundedTex(64, 64, uiPanelColor, 10, 0);
                 sectionCardStyle.padding = new RectOffset((int)UiInnerPadding, (int)UiInnerPadding, (int)UiInnerPadding, (int)UiInnerPadding);
                 sectionCardStyle.margin = new RectOffset(0, 0, 0, 0);
                 sectionCardStyle.border = new RectOffset(12, 12, 12, 12);
@@ -1203,7 +1178,7 @@ namespace rowemod
                 panelStyle.margin = new RectOffset(0, 0, Mathf.RoundToInt(4f * UiScale), Mathf.RoundToInt(12f * UiScale));
 
                 panelAltStyle = new GUIStyle(panelStyle);
-                panelAltStyle.normal.background = MakeStyleRoundedTex(64, 64, uiPanelAltColor, 12, 1, uiBorderColor);
+                panelAltStyle.normal.background = MakeStyleRoundedTex(64, 64, uiPanelAltColor, 10, 0);
 
                 tabBarStyle = new GUIStyle(GUI.skin.box);
                 tabBarStyle.normal.background = MakeStyleRoundedTex(64, 36, uiPanelColor, 12, 1, uiBorderColor);
@@ -1242,7 +1217,7 @@ namespace rowemod
                 textFieldStyle.focused.background = textFieldBackground;
                 textFieldStyle.hover.background = textFieldBackground;
                 textFieldStyle.active.background = textFieldBackground;
-                textFieldStyle.border = new RectOffset(4, 4, 4, 4);
+                textFieldStyle.border = new RectOffset(7, 7, 7, 7);
 
                 searchFieldStyle = new GUIStyle(textFieldStyle);
                 searchFieldStyle.alignment = TextAnchor.MiddleLeft;
@@ -1281,13 +1256,6 @@ namespace rowemod
         {
             return TrackGeneratedStyleTexture(
                 MakeRoundedTex(width, height, fillColor, radius, borderThickness, borderColor));
-        }
-
-        private static Texture2D MakeStyleTopRoundedTabTex(int width, int height, Color fillColor, int radius,
-            int borderThickness = 1, Color? borderColor = null)
-        {
-            return TrackGeneratedStyleTexture(
-                MakeTopRoundedTabTex(width, height, fillColor, radius, borderThickness, borderColor));
         }
 
         private static Texture2D MakeStyleCapsuleTex(int width, int height, Color fillColor,
@@ -1353,29 +1321,21 @@ namespace rowemod
                 {
                     for (int x = 0; x < width; x++)
                     {
-                        float distTL = Vector2.Distance(new Vector2(x, y), new Vector2(radius, radius));
-                        float distTR = Vector2.Distance(new Vector2(x, y), new Vector2(width - radius - 1, radius));
-                        float distBL = Vector2.Distance(new Vector2(x, y), new Vector2(radius, height - radius - 1));
-                        float distBR = Vector2.Distance(new Vector2(x, y), new Vector2(width - radius - 1, height - radius - 1));
-
-                        bool outsideCorner =
-                            (x < radius && y < radius && distTL > radius) ||
-                            (x > width - radius - 1 && y < radius && distTR > radius) ||
-                            (x < radius && y > height - radius - 1 && distBL > radius) ||
-                            (x > width - radius - 1 && y > height - radius - 1 && distBR > radius);
-
-                        bool isBorder =
-                            x < borderThickness || x >= width - borderThickness ||
-                            y < borderThickness || y >= height - borderThickness;
-
-                        colors[y * width + x] = outsideCorner
-                            ? new Color(0, 0, 0, 0)
-                            : isBorder
-                                ? finalBorderColor
-                                : fillColor;
+                        // Distance from the rounded edge, including the arcs of the border.
+                        float dx = Mathf.Min(x, width - 1 - x) + 0.5f - radius;
+                        float dy = Mathf.Min(y, height - 1 - y) + 0.5f - radius;
+                        float edge = radius + Mathf.Min(0f, Mathf.Min(dx, dy));
+                        if (dx < 0f && dy < 0f)
+                            edge = radius - Mathf.Sqrt(dx * dx + dy * dy);
+                        Color pixel = borderThickness > 0
+                            ? Color.Lerp(finalBorderColor, fillColor, edge - borderThickness + 0.5f)
+                            : fillColor;
+                        pixel.a *= Mathf.Clamp01(edge + 0.5f);
+                        colors[y * width + x] = pixel;
                     }
                 }
 
+                tex.wrapMode = TextureWrapMode.Clamp;
                 tex.SetPixels(colors);
                 tex.Apply();
                 return tex;
@@ -1818,53 +1778,6 @@ namespace rowemod
             return ControllerButton(label, UiMiniButtonStyle, options);
         }
 
-        private static Texture2D MakeTopRoundedTabTex(int width, int height, Color fillColor, int radius,
-            int borderThickness = 1, Color? borderColor = null)
-        {
-            try
-            {
-                Texture2D texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
-                Color[] colors = new Color[width * height];
-                Color finalBorderColor = borderColor ?? Color.white;
-                Vector2 topLeftCenter = new Vector2(radius, radius);
-                Vector2 topRightCenter = new Vector2(width - radius - 1, radius);
-
-                for (int y = 0; y < height; y++)
-                {
-                    for (int x = 0; x < width; x++)
-                    {
-                        float topLeftDistance = Vector2.Distance(new Vector2(x, y), topLeftCenter);
-                        float topRightDistance = Vector2.Distance(new Vector2(x, y), topRightCenter);
-                        bool outsideTopCorner =
-                            (x < radius && y < radius && topLeftDistance > radius) ||
-                            (x > width - radius - 1 && y < radius && topRightDistance > radius);
-                        bool roundedBorder =
-                            (x < radius && y < radius &&
-                             topLeftDistance > radius - borderThickness && topLeftDistance <= radius) ||
-                            (x > width - radius - 1 && y < radius &&
-                             topRightDistance > radius - borderThickness && topRightDistance <= radius);
-                        bool straightBorder = y < borderThickness || x < borderThickness ||
-                                              x >= width - borderThickness;
-
-                        colors[y * width + x] = outsideTopCorner
-                            ? Color.clear
-                            : roundedBorder || straightBorder
-                                ? finalBorderColor
-                                : fillColor;
-                    }
-                }
-
-                texture.SetPixels(colors);
-                texture.Apply();
-                return texture;
-            }
-            catch (Exception ex)
-            {
-                Log.Error($"Error in MakeTopRoundedTabTex: {ex.Message}");
-                return null;
-            }
-        }
-
         public static bool PillButton(string label, bool active, params GUILayoutOption[] options)
         {
             return ControllerButton(label, active ? UiPillActiveStyle : UiPillStyle, options);
@@ -2098,24 +2011,21 @@ namespace rowemod
                 }
             }
 
-            Rect borderRect = new Rect(valueRect.x - valueBorderSize, valueRect.y - valueBorderSize,
-                valueRect.width + valueBorderSize * 2f, valueRect.height + valueBorderSize * 2f);
-            DrawSolidColorRect(borderRect, new Color(uiAccentColor.r, uiAccentColor.g, uiAccentColor.b, 0.5f));
-            DrawSolidColorRect(valueRect, new Color(0.08f, 0.09f, 0.11f, 1f));
-
-            if (!_sliderTextInputs.ContainsKey(sliderKey))
+            string controlName = $"SliderTextField_{sliderKey}";
+            // Calibration presets can replace all values without touching the sliders.
+            if (!_sliderTextInputs.ContainsKey(sliderKey) ||
+                (sliderKey.StartsWith("cal_", StringComparison.Ordinal) && GUI.GetNameOfFocusedControl() != controlName))
                 _sliderTextInputs[sliderKey] = target.ToString("0.00");
 
-            string controlName = $"SliderTextField_{sliderKey}";
             GUI.SetNextControlName(controlName);
             string newText = GUI.TextField(valueRect, _sliderTextInputs[sliderKey], textFieldStyle);
             _sliderTextInputs[sliderKey] = newText;
 
             bool isFocused = GUI.GetNameOfFocusedControl() == controlName;
-            bool pressedEnter = Keyboard.current?.enterKey.wasPressedThisFrame == true ||
-                               Keyboard.current?.numpadEnterKey.wasPressedThisFrame == true;
+            bool pressedEnter = isFocused && (Keyboard.current?.enterKey.wasPressedThisFrame == true ||
+                               Keyboard.current?.numpadEnterKey.wasPressedThisFrame == true);
 
-            if (isFocused && pressedEnter)
+            if (pressedEnter)
             {
                 if (float.TryParse(newText, out float parsedValue))
                 {
@@ -2268,6 +2178,7 @@ namespace rowemod
 
         private static void DrawTintedTexture(Rect rect, Texture2D texture, Color tint)
         {
+            if (Event.current.type != EventType.Repaint) return;
             if (texture == null)
             {
                 DrawSolidColorRect(rect, tint);
@@ -2282,6 +2193,7 @@ namespace rowemod
 
         private static void DrawSolidColorRect(Rect rect, Color color)
         {
+            if (Event.current.type != EventType.Repaint) return;
             // Store the current GUI color
             Color oldColor = GUI.color;
             // Set the GUI color to the specified color

@@ -12,12 +12,76 @@ internal static class Program
     static StudioVariation New(string name = "My variation") => new() { Name = name, TrickKey = "Native_Trick", RiderClips = new[] { "r_enter", null, "r_tweak", "r_exit" } };
     static void Main()
     {
+        ContactTimelineChecks.Run(Check);
         Check(Near(StudioGizmoMath.SegmentDistance(5, 3, 0, 0, 10, 0, out float fraction), 3) && Near(fraction, .5f), "gizmo hit testing measures distance to the visible ring segment");
         Check(Near(StudioGizmoMath.SegmentDistance(12, 0, 0, 0, 10, 0, out fraction), 2) && fraction == 1, "gizmo picking clamps to the segment endpoints");
         Check(Near(StudioGizmoMath.SegmentDistance(3, 4, 0, 0, 0, 0, out fraction), 5), "edge-on collapsed ring segments remain pickable without NaN");
         Check(Near(StudioGizmoMath.AngleDelta(179, -179), 2) && Near(StudioGizmoMath.AngleDelta(-179, 179), -2), "ring dragging crosses angle wrap without jumping backwards");
         Check(Near(StudioGizmoMath.AngleDelta(0, 90) + StudioGizmoMath.AngleDelta(90, 180) + StudioGizmoMath.AngleDelta(180, 270) + StudioGizmoMath.AngleDelta(270, 0), 360), "ring drag increments retain a complete turn");
         var variation = New();
+        var physics = variation.Copy();
+        physics.SetRagdollBranch(2, "LeftLowerLeg", true);
+        Check(physics.Validate() == null && physics.Copy().RagdollRoot(2, 2) == "LeftLowerLeg", "lower leg release survives saving");
+        Check(physics.RagdollRoot(3, 2) == null && physics.RagdollRoot(2, 3) == null, "other phases and opposite leg stay driven");
+        Check(StudioTargets.InBranch("LeftLowerLeg", "LeftFoot") && !StudioTargets.InBranch("LeftLowerLeg", "LeftUpperLeg")
+            && !StudioTargets.InBranch("LeftLowerLeg", "RightFoot"), "knee releases its own foot only");
+        Check(StudioTargets.Mirror(physics.RagdollRoot(2, 2)) == "RightLowerLeg", "mirrored knee maps to the opposite side");
+        physics.SetRagdollBranch(2, "LeftUpperLeg", true);
+        Check(physics.RagdollBranches.Count == 1 && physics.RagdollRoot(2, 2) == "LeftUpperLeg", "changing root replaces its branch");
+        var invalidBranch = physics.Copy();
+        invalidBranch.RagdollBranches.Add(new StudioRagdollBranch { Phase = 2, Target = "LeftFoot" });
+        Check(invalidBranch.Validate() != null, "duplicate branch rejected");
+        invalidBranch.RagdollBranches[1].Target = "Bike:Frame";
+        Check(invalidBranch.Validate() != null, "non-limb root rejected");
+        physics.SetRagdollBranch(2, "LeftUpperLeg", false);
+        Check(JsonConvert.SerializeObject(physics) == JsonConvert.SerializeObject(variation), "removing final branch restores legacy data");
+        physics.SetRagdollKey(2, "RightLowerArm", .2f, 0f);
+        physics.SetRagdollKey(2, "RightLowerArm", .8f, 1f);
+        Check(physics.Validate() == null && physics.RagdollRoot(2, 1) == "RightLowerArm", "a keyed limb keeps its selected root at zero strength");
+        Check(Near(physics.RagdollStrength(2, 1, 0f), 0f) && Near(physics.RagdollStrength(2, 1, 1f), 1f),
+            "strength keys hold the first and last values outside their key range");
+        Check(Near(physics.RagdollStrength(2, 1, .5f), .5f) && Near(physics.RagdollStrength(2, 1, .35f), .15625f),
+            "ragdoll amount eases smoothly between keys");
+        Check(physics.RagdollStrength(3, 1, .5f) == 0f && physics.RagdollStrength(2, 0, .5f) == 0f &&
+            physics.RagdollStrength(2, 1, float.NaN) == 0f, "ragdoll evaluation isolates limbs and phases and rejects invalid time");
+        Check(physics.RagdollKeyAt(2, 1, .7f).Time == .2f && physics.RagdollKeyAt(2, 1, 0f).Time == .2f,
+            "the inspector resolves its preceding key and the first held key");
+        Check(physics.AdjacentKey(2, 0f, 1, "RightHand") == .2f && physics.AdjacentKey(2, 1f, -1, "RightUpperArm") == .8f,
+            "key navigation includes a limb's strength keys from its other joints");
+        Check(physics.AdjacentKey(2, 0f, 1, "LeftHand") == null, "strength key navigation filters the opposite limb");
+        physics.SetRagdollKey(2, "RightHand", .8f, .6f);
+        Check(physics.RagdollKeys.Count == 2 && physics.RagdollKeys.All(key => key.Target == "RightHand") &&
+            Near(physics.RagdollStrength(2, 1, .8f), .6f), "key replacement updates a track's branch root consistently");
+        var keyedPhysics = physics.Copy();
+        keyedPhysics.RagdollKeys[1].Strength = .1f;
+        Check(Near(physics.RagdollStrength(2, 1, 1f), .6f), "editing copied strength keys preserves the source track");
+        foreach (Action<StudioRagdollKey> corrupt in new Action<StudioRagdollKey>[] {
+            key => key.Strength = float.NaN, key => key.Strength = -.1f, key => key.Strength = 1.1f,
+            key => key.Time = float.PositiveInfinity, key => key.Time = -.1f, key => key.Target = "Hips",
+            key => key.Phase = 4 })
+        {
+            var invalidStrength = physics.Copy();
+            corrupt(invalidStrength.RagdollKeys[0]);
+            Check(invalidStrength.Validate() != null, "invalid strength keys are rejected");
+        }
+        var repeatedStrength = physics.Copy();
+        repeatedStrength.RagdollKeys.Add(repeatedStrength.RagdollKeys[0]);
+        Check(repeatedStrength.Validate() != null, "duplicate strength keys on the same limb and frame are rejected");
+        var mixedRoots = physics.Copy();
+        mixedRoots.RagdollKeys[1].Target = "RightUpperArm";
+        Check(mixedRoots.Validate() != null, "a strength track cannot switch roots between keyframes");
+        physics.SetRagdollBranch(2, "RightUpperArm", true);
+        Check(physics.RagdollKeys == null && physics.RagdollStrength(2, 1, .5f) == 1f,
+            "a phase-wide release replaces previous strength keys");
+        physics.SetRagdollKey(2, "RightLowerArm", .5f, .4f);
+        Check(physics.RagdollBranches == null && physics.RagdollStrength(2, 1, 0f) == .4f,
+            "a strength key upgrades the old phase-wide branch without leaving a hidden fallback");
+        Check(physics.RemoveRagdollKey(2, 1, .5f) && physics.RagdollKeys == null && physics.RagdollRoot(2, 1) == null,
+            "removing the last strength key restores ordinary animation driving");
+        physics.SetRagdollKey(0, "LeftFoot", .4f, .3f);
+        physics.SetRagdollBranch(0, "LeftUpperLeg", false);
+        Check(physics.RagdollKeys == null && JsonConvert.SerializeObject(physics) == JsonConvert.SerializeObject(variation),
+            "disabling a phase branch clears keyed strength without leaving serialization changes");
         var sequence = new StudioSequence(new[] { .8f, 0f, .2f, .5f });
         Check(Near(sequence.Total, 1.5f) && Near(sequence.Start(3), 1f), "full trick length follows the actual phase durations");
         Check(sequence.At(0f) == (0, 0f) && sequence.At(.8f) == (2, 0f) && sequence.Previous(2) == 0,
@@ -129,6 +193,19 @@ internal static class Program
         try
         {
             var library = new StudioLibrary(root); library.Save(variation);
+            var strengthSaved = New("Strength style");
+            strengthSaved.TrickKey = "Strength_Trick";
+            strengthSaved.SetRagdollKey(2, "LeftLowerLeg", 0f, .2f);
+            strengthSaved.SetRagdollKey(2, "LeftLowerLeg", 1f, .8f);
+            library.Save(strengthSaved);
+            library.Assign(strengthSaved);
+            var strengthReloaded = new StudioLibrary(root); strengthReloaded.Load();
+            Check(Near(strengthReloaded.Active(strengthSaved.TrickKey).RagdollStrength(2, 2, .5f), .5f) &&
+                strengthReloaded.Active(strengthSaved.TrickKey).RagdollRoot(2, 2) == "LeftLowerLeg",
+                "strength tracks retain their branch and interpolation through save, Apply and restart");
+            library.Reset(strengthSaved.TrickKey);
+            library.Variations.RemoveAll(v => v.Id == strengthSaved.Id);
+            File.Delete(Path.Combine(root, strengthSaved.Id + ".variation.json"));
             library.Save(blended); library.Assign(blended);
             var blendReloaded = new StudioLibrary(root); blendReloaded.Load();
             Check(blendReloaded.Active(blended.TrickKey).BlendInto(3).Offsets.Single().Rotation.X == 30f,

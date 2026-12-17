@@ -17,15 +17,40 @@ namespace rowemod.Mods
         public List<StudioContactKey> Contacts = new();
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public List<StudioPhaseBlend> Blends;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public List<StudioRagdollBranch> RagdollBranches;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public List<StudioRagdollKey> RagdollKeys;
 
         public string Validate()
         {
             if ((Version != 1 && Version != 2) || !Guid.TryParseExact(Id, "N", out _)) return "Unsupported variation identity.";
             if (string.IsNullOrWhiteSpace(Name) || Name.Length > 100 || string.IsNullOrWhiteSpace(TrickKey) || TrickKey.Length > 256)
                 return "Give the variation a name and a base trick.";
-            if (RiderClips?.Length != 4 || BikeClips?.Length != 4 || Keys == null || Contacts == null || Keys.Count + Contacts.Count > 8192)
+            if (RiderClips?.Length != 4 || BikeClips?.Length != 4 || Keys == null || Contacts == null ||
+                Keys.Count + Contacts.Count + (RagdollKeys?.Count ?? 0) > 8192)
                 return "Invalid animation tracks.";
             var seen = new HashSet<string>(StringComparer.Ordinal);
+            var ragdollRoots = new Dictionary<string, string>();
+            if (RagdollKeys != null)
+                foreach (var key in RagdollKeys)
+                {
+                    if (key == null || key.Phase < 0 || key.Phase > 3 || StudioTargets.BranchLimb(key.Target) < 0 ||
+                        !Finite(key.Time) || key.Time < 0 || key.Time > 1 || !Finite(key.Strength) || key.Strength < 0 || key.Strength > 1)
+                        return "Invalid ragdoll strength key.";
+                    string track = key.Phase + "|" + StudioTargets.BranchLimb(key.Target);
+                    if (!seen.Add("ragdollKey|" + track + "|" + key.Time.ToString("R", System.Globalization.CultureInfo.InvariantCulture)))
+                        return "Two ragdoll strength keys occupy the same frame.";
+                    if (ragdollRoots.TryGetValue(track, out string root) && root != key.Target)
+                        return "A ragdoll strength track must use one limb root.";
+                    ragdollRoots[track] = key.Target;
+                }
+            if (RagdollBranches != null)
+                foreach (var branch in RagdollBranches)
+                    if (branch == null || branch.Phase < 0 || branch.Phase > 3 ||
+                        StudioTargets.BranchLimb(branch.Target) < 0 ||
+                        !seen.Add("ragdoll|" + branch.Phase + "|" + StudioTargets.BranchLimb(branch.Target)))
+                        return "Invalid ragdoll branch.";
             foreach (var key in Keys)
             {
                 if (key == null || key.Phase < 0 || key.Phase > 3 || !Finite(key.Time) || key.Time < 0 || key.Time > 1 ||
@@ -55,6 +80,67 @@ namespace rowemod.Mods
             return null;
         }
         internal StudioPhaseBlend BlendInto(int phase) => Blends?.Find(blend => blend.Phase == phase);
+        internal string RagdollRoot(int phase, int limb) =>
+            RagdollKeys?.Find(key => key.Phase == phase && StudioTargets.BranchLimb(key.Target) == limb)?.Target ??
+            RagdollBranches?.Find(branch => branch.Phase == phase && StudioTargets.BranchLimb(branch.Target) == limb)?.Target;
+        internal StudioRagdollKey RagdollKeyAt(int phase, int limb, float time)
+        {
+            if (RagdollKeys == null || !Finite(time)) return null;
+            StudioRagdollKey before = null, first = null;
+            foreach (var key in RagdollKeys)
+            {
+                if (key.Phase != phase || StudioTargets.BranchLimb(key.Target) != limb) continue;
+                if (first == null || key.Time < first.Time) first = key;
+                if (key.Time <= time && (before == null || key.Time > before.Time)) before = key;
+            }
+            return before ?? first;
+        }
+        internal float RagdollStrength(int phase, int limb, float time)
+        {
+            if (!Finite(time)) return 0f;
+            var before = RagdollKeyAt(phase, limb, time);
+            if (before == null) return RagdollRoot(phase, limb) == null ? 0f : 1f;
+            StudioRagdollKey after = null;
+            foreach (var key in RagdollKeys)
+                if (key.Phase == phase && StudioTargets.BranchLimb(key.Target) == limb && key.Time >= time &&
+                    (after == null || key.Time < after.Time)) after = key;
+            if (after == null || after.Time <= before.Time) return before.Strength;
+            float blend = Math.Clamp((time - before.Time) / (after.Time - before.Time), 0f, 1f);
+            blend = blend * blend * (3f - 2f * blend);
+            return before.Strength + (after.Strength - before.Strength) * blend;
+        }
+        internal void SetRagdollKey(int phase, string target, float time, float strength)
+        {
+            int limb = StudioTargets.BranchLimb(target);
+            if (limb < 0 || phase < 0 || phase > 3 || !Finite(time) || time < 0 || time > 1 ||
+                !Finite(strength) || strength < 0 || strength > 1) throw new ArgumentOutOfRangeException();
+            RagdollKeys ??= new();
+            RagdollKeys.RemoveAll(key => key.Phase == phase && StudioTargets.BranchLimb(key.Target) == limb && Math.Abs(key.Time - time) < .00001f);
+            foreach (var key in RagdollKeys)
+                if (key.Phase == phase && StudioTargets.BranchLimb(key.Target) == limb) key.Target = target;
+            RagdollKeys.Add(new StudioRagdollKey { Phase = phase, Target = target, Time = time, Strength = strength });
+            RagdollKeys.Sort((a, b) => a.Time.CompareTo(b.Time));
+            RagdollBranches?.RemoveAll(branch => branch.Phase == phase && StudioTargets.BranchLimb(branch.Target) == limb);
+            if (RagdollBranches?.Count == 0) RagdollBranches = null;
+        }
+        internal bool RemoveRagdollKey(int phase, int limb, float time)
+        {
+            if (!Finite(time)) return false;
+            int removed = RagdollKeys?.RemoveAll(key => key.Phase == phase && StudioTargets.BranchLimb(key.Target) == limb &&
+                Math.Abs(key.Time - time) < .00001f) ?? 0;
+            if (RagdollKeys?.Count == 0) RagdollKeys = null;
+            return removed > 0;
+        }
+        internal void SetRagdollBranch(int phase, string target, bool enabled)
+        {
+            int limb = StudioTargets.BranchLimb(target);
+            if (limb < 0 || phase < 0 || phase > 3) throw new ArgumentOutOfRangeException();
+            RagdollBranches?.RemoveAll(branch => branch.Phase == phase && StudioTargets.BranchLimb(branch.Target) == limb);
+            RagdollKeys?.RemoveAll(key => key.Phase == phase && StudioTargets.BranchLimb(key.Target) == limb);
+            if (RagdollKeys?.Count == 0) RagdollKeys = null;
+            if (enabled) (RagdollBranches ??= new()).Add(new StudioRagdollBranch { Phase = phase, Target = target });
+            if (RagdollBranches?.Count == 0) RagdollBranches = null;
+        }
         internal void SetBlend(int phase, StudioPhaseBlend blend)
         {
             Blends?.RemoveAll(existing => existing.Phase == phase);
@@ -71,6 +157,18 @@ namespace rowemod.Mods
                 if (key.Phase == phase && key.Limb == limb && key.Time <= time + .00001f && (found == null || key.Time > found.Time)) found = key;
             return found;
         }
+        internal IEnumerable<StudioContactSpan> ContactSpans(int phase, int limb)
+        {
+            float start = 0f;
+            StudioContactKey active = null;
+            foreach (var key in Contacts.Where(key => key.Phase == phase && key.Limb == limb).OrderBy(key => key.Time))
+            {
+                if (key.Time > start) yield return new StudioContactSpan(start, key.Time, active);
+                start = key.Time;
+                active = key;
+            }
+            if (start < 1f) yield return new StudioContactSpan(start, 1f, active);
+        }
         public void SetContact(int phase, int limb, float time, StudioContactMode mode)
         {
             Version = 2;
@@ -80,7 +178,9 @@ namespace rowemod.Mods
         public float? AdjacentKey(int phase, float time, int direction, string target = null)
         {
             var times = Keys.Where(k => k.Phase == phase && (target == null || k.Target == target)).Select(k => k.Time)
-                .Concat(Contacts.Where(k => k.Phase == phase && (target == null || StudioTargets.Effectors[k.Limb] == target)).Select(k => k.Time));
+                .Concat(Contacts.Where(k => k.Phase == phase && (target == null || StudioTargets.Effectors[k.Limb] == target)).Select(k => k.Time))
+                .Concat((RagdollKeys ?? Enumerable.Empty<StudioRagdollKey>()).Where(k => k.Phase == phase &&
+                    (target == null || StudioTargets.BranchLimb(k.Target) == StudioTargets.BranchLimb(target))).Select(k => k.Time));
             var candidates = times.Where(t => direction > 0 ? t > time + .00001f : t < time - .00001f).Distinct().OrderBy(t => t).ToArray();
             return candidates.Length == 0 ? null : direction > 0 ? candidates[0] : candidates[^1];
         }
@@ -142,6 +242,17 @@ namespace rowemod.Mods
             key.Time = Math.Clamp(to, 0, 1); return true;
         }
     }
+    public sealed class StudioRagdollBranch
+    {
+        public int Phase;
+        public string Target;
+    }
+    public sealed class StudioRagdollKey
+    {
+        public int Phase;
+        public string Target;
+        public float Time, Strength;
+    }
     public sealed class StudioPhaseBlend
     {
         public int FromPhase, Phase;
@@ -178,6 +289,13 @@ namespace rowemod.Mods
 
         internal float Start(int phase) => starts[phase];
         internal float Length(int phase) => durations[phase];
+        internal float Position(int phase, float time) => Total <= 0f ? 0f : (starts[phase] + time * durations[phase]) / Total;
+        internal float TimeInPhase(int phase, float position)
+        {
+            if (durations[phase] <= 0f || !StudioVariation.Finite(position)) return 0f;
+            float start = Position(phase, 0f), end = Position(phase, 1f);
+            return end <= start ? 0f : Math.Clamp((position - start) / (end - start), 0f, 1f);
+        }
         internal int Previous(int phase)
         {
             for (int i = phase - 1; i >= 0; i--)
@@ -212,6 +330,29 @@ namespace rowemod.Mods
         public int TargetId;
         public StudioVector AnchorPosition, AnchorRotation;
     }
+    internal readonly struct StudioContactSpan
+    {
+        internal readonly float Start, End;
+        internal readonly StudioContactKey Contact;
+
+        internal StudioContactSpan(float start, float end, StudioContactKey contact)
+        {
+            Start = start;
+            End = end;
+            Contact = contact;
+        }
+
+        internal string Label
+        {
+            get
+            {
+                var mode = Contact?.Mode ?? StudioContactMode.Auto;
+                if (mode == StudioContactMode.Auto) return "Inherited";
+                if (mode != StudioContactMode.Locked || (!Contact.HasAnchor && !Contact.UseBikeTarget)) return mode.ToString();
+                return "Locked · " + (StudioTargets.ContactTargetName(Contact.Limb, Contact.TargetId) ?? "Bike anchor");
+            }
+        }
+    }
     public struct StudioVector
     {
         public float X, Y, Z;
@@ -229,6 +370,19 @@ namespace rowemod.Mods
     internal static class StudioTargets
     {
         internal static readonly string[] Effectors = { "LeftHand", "RightHand", "LeftFoot", "RightFoot" };
+        private static readonly string[] BranchJoints = {
+            "LeftUpperArm", "LeftLowerArm", "LeftHand", "RightUpperArm", "RightLowerArm", "RightHand",
+            "LeftUpperLeg", "LeftLowerLeg", "LeftFoot", "RightUpperLeg", "RightLowerLeg", "RightFoot" };
+        internal static int BranchLimb(string target)
+        {
+            int index = Array.IndexOf(BranchJoints, target);
+            return index < 0 ? -1 : index / 3;
+        }
+        internal static bool InBranch(string root, string target)
+        {
+            int start = Array.IndexOf(BranchJoints, root), end = Array.IndexOf(BranchJoints, target);
+            return start >= 0 && end >= start && start / 3 == end / 3;
+        }
         private static readonly string[][] ContactTargets =
         {
             new[] { "Left grip", "Seat" },

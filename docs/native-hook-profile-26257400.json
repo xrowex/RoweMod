@@ -4,6 +4,31 @@
   "gameVersion": "2.0.0.3073.0",
   "targets": [
     {
+      "signature": "System.Void MashBox.Addons.PhysicsDrivenAnimation.AnimatedRagdollJoint::UpdateInternal(MashBox.Addons.PhysicsDrivenAnimation.PhysicsJointUpdateSettings,System.Single,System.Single,System.Boolean,System.Single,System.Single,System.Boolean)",
+      "originalRva": "0x9EAE10",
+      "updatedRva": "0x9EAE10"
+    },
+    {
+      "signature": "System.Void MashBox.Addons.PhysicsDrivenAnimation.AnimatedRagdollJoint::UpdatePID(System.Single)",
+      "originalRva": "0x9EB580",
+      "updatedRva": "0x9EB580"
+    },
+    {
+      "signature": "System.Void MashBox.Addons.PhysicsDrivenAnimation.AnimatedRagdollJoint::MoveAndRotateTowardsReducer(System.Single,System.Single)",
+      "originalRva": "0x9E9500",
+      "updatedRva": "0x9E9500"
+    },
+    {
+      "signature": "System.Void MashBox.BMX_Physics_Development.Animancer_Test.Trick_System.TrickInputController::ConsumeInputs(UnityEngine.Vector2,System.Int32)",
+      "originalRva": "0x9A84F0",
+      "updatedRva": "0x9A84F0"
+    },
+    {
+      "signature": "System.Void MashBox.BMX_Physics_Development.Animancer_Test.Trick_System.TrickInputController::UpdateTrickInput()",
+      "originalRva": "0x9A8890",
+      "updatedRva": "0x9A8890"
+    },
+    {
       "signature": "System.Void MashBox.BMX_Physics_Development.Animancer_Test.Trick_System.v2.TrickControllerV2::RequestTweak()",
       "originalRva": "0x8B0A50",
       "updatedRva": "0x9A73C0"
@@ -92,7 +117,7 @@
   "audit": {
     "assemblies": 162,
     "methods": 201930,
-    "uniqueTargets": 17,
+    "uniqueTargets": 22,
     "rejectedSharedGetter": "0x6CF680",
     "sharedGetterAliases": 504
   }

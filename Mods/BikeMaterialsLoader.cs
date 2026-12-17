@@ -104,6 +104,10 @@ namespace rowemod.Mods
             }
         }
 
+        private static readonly Menu.BrowserList<List<string>> PresetList = new(_ => BikeMaterialPreset.GetAvailablePresets());
+        private static readonly Menu.BrowserList<string[]> MaterialFiles = new(path =>
+            Directory.Exists(path) ? Directory.GetFiles(path, "*.material") : Array.Empty<string>());
+
         public static void DrawBikeMaterialsTabUI()
         {
             try
@@ -167,7 +171,7 @@ namespace rowemod.Mods
                 _materialScroll = GUILayout.BeginScrollView(_materialScroll, false, true, GUILayout.ExpandHeight(true));
                 if (!string.IsNullOrEmpty(_selectedFolder) && Directory.Exists(_selectedFolder))
                 {
-                    foreach (var materialFile in Directory.GetFiles(_selectedFolder, "*.material"))
+                    foreach (var materialFile in MaterialFiles.Get(_selectedFolder))
                     {
                         string materialName = Path.GetFileNameWithoutExtension(materialFile);
 
@@ -223,12 +227,13 @@ namespace rowemod.Mods
                             Config.bike.bikeMaterials = new Dictionary<string, string>();
 
                         SaveBikeMaterialPreset(_newPresetName);
+                        PresetList.Invalidate();
                         _newPresetName = ""; // Clear input field after saving
                         GUI.FocusControl(null); // Reset focus to the GUI window
                     }
                 }
 
-                List<string> availableBikePresets = BikeMaterialPreset.GetAvailablePresets();
+                var availableBikePresets = PresetList.Get();
 
                 if (availableBikePresets.Count > 0)
                 {

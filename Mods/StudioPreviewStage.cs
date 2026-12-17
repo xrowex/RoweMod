@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Il2CppAnimancer;
 using Il2CppMashBox.Core.Runtime.InverseKinematics;
+using Il2CppMashBox.Core.Runtime.Physics.Jointing;
 using rowemod.Utils;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -11,7 +12,7 @@ using UnityEngine.SceneManagement;
 
 namespace rowemod.Mods
 {
-    internal sealed class StudioPreviewStage : IDisposable
+    internal sealed partial class StudioPreviewStage : IDisposable
     {
         internal const string SceneName = "RoweMod_AnimationStudio";
         private const int PreviewLayer = 30;
@@ -24,6 +25,7 @@ namespace rowemod.Mods
         private readonly List<SkinnedMeshRenderer> skins = new();
         private readonly Transform[] contactTargets = new Transform[4];
         private readonly Dictionary<(int limb, int id), Transform> bikeContacts = new();
+        private readonly Dictionary<Transform, (Transform attachment, Vector3 anchor)> contactAnchors = new();
         private readonly Dictionary<Transform, (Transform pivot, Quaternion basis, float offset)> wristRollers = new();
         internal readonly float[] ContactWeights = new float[4];
         internal readonly float[] ContactGaps = new float[4];
@@ -33,6 +35,8 @@ namespace rowemod.Mods
         private StudioBikeGeometry geometry;
         private readonly Dictionary<string, Quaternion> editBases = new();
         internal Animator Rider, Bike;
+        internal Transform ComparisonFrame { get; private set; }
+        private Transform comparisonFrontWheel, comparisonRearWheel;
         internal UnityEngine.Camera Camera;
         internal RenderTexture Image;
         internal float Yaw = 35, Pitch = 12, Distance = 3.6f;
@@ -100,6 +104,14 @@ namespace rowemod.Mods
                 BindContact(target, parent, original);
                 bikeContacts[(limb, original.TargetID)] = target;
             }
+            foreach (var socket in sourceBikeRoot.GetComponentsInChildren<FemaleJoint>(true))
+            {
+                if (!socket.UseExplicitAnchor || socket._target == null ||
+                    !bikeMap.TryGetValue(socket._target.GetInstanceID(), out var attachment)) continue;
+                foreach (var target in bikeContacts.Values)
+                    if (target == attachment || target.parent == attachment)
+                        contactAnchors[target] = (attachment, socket.ExplicitAnchor);
+            }
             foreach (Transform node in root.GetComponentsInChildren<Transform>(true)) rest.Add((node, node.localPosition, node.localRotation));
 
             var floor = GameObject.CreatePrimitive(PrimitiveType.Cube); floor.name = "Studio floor";
@@ -153,16 +165,7 @@ namespace rowemod.Mods
         {
             if (!wristRollers.TryGetValue(target, out var roller)) return;
             var elbow = Rider.GetBoneTransform(StudioContacts.End[limb])?.parent;
-            if (elbow == null) return;
-
-            // UnityIKLimb projects the elbow onto the plane perpendicular to
-            // the unrolled grip axis before turning the roller about local Z.
-            var pivot = roller.pivot;
-            pivot.localRotation = roller.basis;
-            Vector3 axis = pivot.forward;
-            Vector3 forearm = Vector3.ProjectOnPlane(elbow.position - pivot.position, axis);
-            float roll = Vector3.SignedAngle(forearm, -pivot.right, -axis) + roller.offset;
-            pivot.localRotation = roller.basis * Quaternion.AngleAxis(roll, Vector3.forward);
+            StudioContacts.RollWrist(roller.pivot, roller.basis, roller.offset, elbow);
         }
         private void AddPreviewLight(string name, Vector3 rotation, float luxAtCenter, Color color)
         {
@@ -259,14 +262,24 @@ namespace rowemod.Mods
             for (int i = 0; i < groups.Length; i++)
             {
                 var source = sourceRoot.Find(groups[i]); var joint = Bike.transform.Find(StudioTargets.BikePaths[targets[i]]);
-                if (source != null && joint != null && map.TryGetValue(source.GetInstanceID(), out var visual)) visual.SetParent(joint, true);
+                if (source != null && joint != null && map.TryGetValue(source.GetInstanceID(), out var visual))
+                {
+                    visual.SetParent(joint, true);
+                    if (groups[i] == "Chassis Visuals") ComparisonFrame = visual;
+                    else if (groups[i] == "Back Wheel Visuals") comparisonRearWheel = visual;
+                }
             }
             var front = sourceRoot.Find("Front Wheel Front");
             if (front != null)
                 foreach (Transform node in front.GetComponentsInChildren<Transform>(true))
                 {
                     var joint = Bike.transform.Find(StudioTargets.BikePaths[node.name.Contains("Pegs") ? 1 : 5]);
-                    if ((node.name == "Wheel Mesh" || node.name.Contains("Pegs")) && joint != null && map.TryGetValue(node.GetInstanceID(), out var visual)) visual.SetParent(joint, true);
+                    if ((node.name == "Wheel Mesh" || node.name.Contains("Pegs")) && joint != null && map.TryGetValue(node.GetInstanceID(), out var visual))
+                    {
+                        visual.SetParent(joint, true);
+                        if (comparisonFrontWheel == null && node.name == "Wheel Mesh" && node.gameObject.activeInHierarchy)
+                            comparisonFrontWheel = visual;
+                    }
                 }
             // Split fixed bearings and pedal axles out of rotating visual groups.
             // Check every rendered part so no mesh silently keeps a wrong joint.
@@ -339,7 +352,8 @@ namespace rowemod.Mods
                 bool anchored = contactKey?.Mode == StudioContactMode.Locked && contactKey.HasAnchor;
                 var joint = StudioContacts.BikeJoint(Bike, i, anchored ? contactKey.TargetId : id);
                 var end = Rider.GetBoneTransform(StudioContacts.End[i]);
-                ContactWeights[i] = StudioContacts.Weight(variation, phase, i, time, control?.localPosition.y ?? 0);
+                ContactWeights[i] = (variation?.RagdollStrength(phase, i, time) ?? 0f) > .0001f ? 0 :
+                    StudioContacts.Weight(variation, phase, i, time, control?.localPosition.y ?? 0);
                 if (joint != null && anchored)
                     goals[i] = (joint, new Vector3(contactKey.AnchorPosition.X, contactKey.AnchorPosition.Y, contactKey.AnchorPosition.Z),
                         Quaternion.Euler(contactKey.AnchorRotation.X, contactKey.AnchorRotation.Y, contactKey.AnchorRotation.Z));
@@ -374,6 +388,10 @@ namespace rowemod.Mods
                 var goal = goals[i]; if (goal.joint == null) { ContactGaps[i] = 0f; continue; }
                 RollWrist(i, goal.joint);
                 var position = goal.joint.TransformPoint(goal.local); var rotation = goal.joint.rotation * goal.rotation;
+                var contactKey = variation?.ContactKeyAt(phase, i, time);
+                if (contactKey?.UseBikeTarget == true && !contactKey.HasAnchor && contactAnchors.TryGetValue(goal.joint, out var anchor))
+                    position = StudioContacts.AttachmentPosition(anchor.attachment, anchor.anchor, rotation,
+                        Rider.GetBoneTransform(StudioContacts.End[i]).lossyScale);
                 StudioContacts.Solve(Rider, i, position, rotation, ContactWeights[i], 1, false);
                 ContactGaps[i] = StudioContacts.Gap(Rider, i, position, rotation, false);
             }
@@ -403,91 +421,20 @@ namespace rowemod.Mods
             return blend;
         }
 
-        private static StudioPose RebasePose(Transform node, Vector3 position, Quaternion rotation, StudioBikeGeometry bikeGeometry)
-        {
-            Quaternion delta = Quaternion.Inverse(node.localRotation) * rotation;
-            if (bikeGeometry != null)
-            {
-                Quaternion basis = bikeGeometry.ControlBasis(node);
-                Quaternion desiredWorld = node.parent.rotation * rotation;
-                delta = Quaternion.Inverse(basis) * desiredWorld * Quaternion.Inverse(node.rotation) * basis;
-                Vector3 bikeAngles = delta.eulerAngles;
-                bikeGeometry.Apply(node, new StudioPose(new StudioVector(bikeAngles.x, bikeAngles.y, bikeAngles.z), default), 1f);
-            }
-            Vector3 angles = delta.eulerAngles;
-            Vector3 offset = position - node.localPosition;
-            if (bikeGeometry == null)
-            {
-                node.localPosition = position;
-                node.localRotation = rotation;
-            }
-            else
-            {
-                // Apply translation through the bearing so frame followers move too.
-                bikeGeometry.Apply(node, new StudioPose(default, new StudioVector(offset.x, offset.y, offset.z)), 1f);
-            }
-            return new StudioPose(new StudioVector(Mathf.DeltaAngle(0f, angles.x), Mathf.DeltaAngle(0f, angles.y),
-                Mathf.DeltaAngle(0f, angles.z)), new StudioVector(offset.x, offset.y, offset.z));
-        }
-        internal void CopyEndToExit(StudioSource source, StudioVariation variation, int fromPhase, float nextExitFrame)
-        {
-            const int exit = 3;
-            Sample(source, variation, fromPhase, 1f, null, null);
-            var frame = new List<(string target, Transform node, Vector3 position, Quaternion rotation)>();
-            foreach (string target in StudioTargets.Rider.Concat(StudioTargets.Bike))
-            {
-                var node = Target(target);
-                if (node != null) frame.Add((target, node, node.localPosition, node.localRotation));
-            }
-
-            for (int limb = 0; limb < StudioTargets.Effectors.Length; limb++)
-            {
-                var previous = variation.ContactKeyAt(exit, limb, 0f);
-                if (!variation.Contacts.Any(key => key.Phase == exit && key.Limb == limb && key.Time > .00001f && key.Time <= nextExitFrame + .00001f))
-                {
-                    variation.SetContact(exit, limb, nextExitFrame, previous?.Mode ?? StudioContactMode.Auto);
-                    var restore = variation.ContactKeyAt(exit, limb, nextExitFrame);
-                    restore.UseBikeTarget = previous?.UseBikeTarget == true;
-                    restore.TargetId = previous?.TargetId ?? 0;
-                    if (previous?.HasAnchor == true)
-                    {
-                        restore.HasAnchor = true;
-                        restore.TargetId = previous.TargetId;
-                        restore.AnchorPosition = previous.AnchorPosition;
-                        restore.AnchorRotation = previous.AnchorRotation;
-                    }
-                }
-                bool planted = ContactWeights[limb] >= .95f;
-                variation.SetContact(exit, limb, 0f, planted ? StudioContactMode.Locked : StudioContactMode.Free);
-                if (planted)
-                {
-                    var sourceContact = variation.ContactKeyAt(fromPhase, limb, 1f);
-                    var copied = variation.ContactKeyAt(exit, limb, 0f);
-                    copied.UseBikeTarget = sourceContact?.UseBikeTarget == true;
-                    copied.TargetId = sourceContact != null && (sourceContact.HasAnchor || sourceContact.UseBikeTarget) ?
-                        sourceContact.TargetId : SampledContactTarget(limb);
-                }
-            }
-
-            SampleClips(source, exit, 0f);
-            geometry?.ConstrainNativeBike();
-            // Rebase the sampled local pose against Exit's own first frame.
-            // Bike keys rotate around the physical bearing in its control basis.
-            foreach (var (target, node, position, rotation) in frame)
-            {
-                var bikeGeometry = target.StartsWith("Bike:", StringComparison.Ordinal) ? geometry : null;
-                variation.SetKey(exit, target, 0f, RebasePose(node, position, rotation, bikeGeometry));
-            }
-
-            // Measure the planted contacts against the rebased frame. Unkeyed parent
-            // transforms can differ between clips even when the copied local pose matches.
-            for (int limb = 0; limb < StudioTargets.Effectors.Length; limb++)
-            {
-                var key = variation.ContactKeyAt(exit, limb, 0f);
-                if (key.Mode == StudioContactMode.Locked) CaptureContact(key, key.TargetId);
-            }
-        }
         internal Transform Target(string name) => StudioRuntimePlayer.Target(Rider, Bike, name);
+        internal Transform ComparisonPoint(string target)
+        {
+            if (target == "Bike:FrontWheel") return comparisonFrontWheel;
+            if (target == "Bike:RearWheel") return comparisonRearWheel;
+            var contact = target switch
+            {
+                "Bike:LeftGrip" => (0, 0), "Bike:RightGrip" => (1, 0),
+                "Bike:LeftPedal" => (2, 0), "Bike:RightPedal" => (3, 0),
+                _ => (-1, -1)
+            };
+            if (contact.Item1 >= 0) return bikeContacts.TryGetValue(contact, out var point) ? point : null;
+            return Target(target);
+        }
         internal bool HasContactTarget(int limb, int id) => bikeContacts.ContainsKey((limb, id));
         internal int SampledContactTarget(int limb) =>
             StudioContacts.TargetIDFromControl(Rider.transform.Find(StudioTargets.ContactIdPaths[limb])?.localPosition.y ?? 0);

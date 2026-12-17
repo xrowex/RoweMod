@@ -100,6 +100,13 @@ namespace rowemod.Mods
 
         private static readonly Dictionary<long, long> October27Rvas = new Dictionary<long, long>
         {
+            // First audited on this build. Older profiles intentionally omit these targets.
+            [0x9A84F0] = 0x9A84F0, // TrickInputController.ConsumeInputs
+            [0x9A8890] = 0x9A8890, // TrickInputController.UpdateTrickInput
+            // Per-joint animation motors, audited on this build.
+            [0x9EAE10] = 0x9EAE10,
+            [0x9EB580] = 0x9EB580,
+            [0x9E9500] = 0x9E9500,
             [0x8B0A50] = 0x9A73C0, // TrickControllerV2.RequestTweak
             [0x8B0E30] = 0x9A77A0, // TrickControllerV2.Tweak
             [0x85BE70] = 0x92A130, // VehicleAnimationInputHandler.SetInteger

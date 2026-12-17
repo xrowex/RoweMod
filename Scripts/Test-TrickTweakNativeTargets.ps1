@@ -35,6 +35,14 @@ $targets = @{
     '0x8544D0' = 'System.Void MashBox.BMX_Physics_Development.TrickDetection::RecordTrickToHistory(System.String)'
     '0x9F3220' = 'System.Void MashBox.Addons.NetworkingFusion.NetworkPlayer::Despawned(Fusion.NetworkRunner,System.Boolean)'
 }
+# Calibration and joint motor methods are only registered on the October 27 build.
+if ($gameHash -eq $october27Hash) {
+    $targets['0x9EAE10'] = 'System.Void MashBox.Addons.PhysicsDrivenAnimation.AnimatedRagdollJoint::UpdateInternal(MashBox.Addons.PhysicsDrivenAnimation.PhysicsJointUpdateSettings,System.Single,System.Single,System.Boolean,System.Single,System.Single,System.Boolean)'
+    $targets['0x9EB580'] = 'System.Void MashBox.Addons.PhysicsDrivenAnimation.AnimatedRagdollJoint::UpdatePID(System.Single)'
+    $targets['0x9E9500'] = 'System.Void MashBox.Addons.PhysicsDrivenAnimation.AnimatedRagdollJoint::MoveAndRotateTowardsReducer(System.Single,System.Single)'
+    $targets['0x9A84F0'] = 'System.Void MashBox.BMX_Physics_Development.Animancer_Test.Trick_System.TrickInputController::ConsumeInputs(UnityEngine.Vector2,System.Int32)'
+    $targets['0x9A8890'] = 'System.Void MashBox.BMX_Physics_Development.Animancer_Test.Trick_System.TrickInputController::UpdateTrickInput()'
+}
 $sharedGetterRva = '0x66E640'
 if ($gameHash -ne $originalHash) {
     # Audit the exact production profile against fresh metadata; do not maintain a

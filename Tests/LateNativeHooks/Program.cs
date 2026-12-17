@@ -39,23 +39,24 @@ internal static class Program
         Reset();
         var harmony = new HarmonyLib.Harmony();
         LateNativeHooks.Install(harmony);
-        Check(harmony.Calls.Count == 10, "missing coroutine skips only the two hair hooks");
+        Check(harmony.Calls.Count == 12, "missing coroutine skips only the two hair hooks");
         Check(!harmony.Calls.Any(x => x.Name == "ApplyRenderPolicy"), "missing coroutine leaves hair group untouched");
+        Check(LateNativeHooks.CalibrationReady, "both trick calibration hooks installed");
         Check(LateNativeHooks.ManualIkReady, "IK still initializes after missing coroutine");
         Check(harmony.Calls.Any(x => x.Name == "RPC_FireBullet"), "last group still initializes after missing coroutine");
         Check(Log.Lines.Count(x => x.Contains("group skipped")) == 1, "only unavailable group reported");
         Check(Log.Lines.Any(x => x.Contains("Missing generated wrapper")), "actionable missing wrapper diagnostic");
         Check(harmony.Removed.Count == 0, "missing wrapper never triggers unpatch");
         LateNativeHooks.Install(harmony);
-        Check(harmony.Calls.Count == 10, "missing wrapper does not cause repeated registration");
+        Check(harmony.Calls.Count == 12, "missing wrapper does not cause repeated registration");
 #else
         Reset();
         var harmony = new HarmonyLib.Harmony();
         LateNativeHooks.Install(harmony);
-        Check(harmony.Calls.Count == 12, "all late hooks registered including hair policy and native completion");
-        Check(NativeHookSafety.Validated.Count == 12, "every target validated first");
+        Check(harmony.Calls.Count == 14, "all late hooks registered including hair policy and native completion");
+        Check(NativeHookSafety.Validated.Count == 14, "every target validated first");
         Check(LateNativeHooks.ManualIkReady, "IK ready only after all three targets install");
-        Check(harmony.Calls.Select(x => x.DeclaringType.FullName + x.Name).Distinct().Count() == 12, "no duplicate targets");
+        Check(harmony.Calls.Select(x => x.DeclaringType.FullName + x.Name).Distinct().Count() == 14, "no duplicate targets");
         Check(harmony.Calls.Single(x => x.Name == "Tick").GetParameters().Length == 2, "exact landing drive overload selected");
         Check(harmony.Calls.Single(x => x.Name == "SetInputData").GetParameters().Length == 2, "exact grind overload selected");
 #if UPDATED_INTEROP
@@ -71,13 +72,13 @@ internal static class Program
         Check(harmony.Calls.Single(x => x.Name == "RPC_FireBullet").GetParameters().Length == 3, "original drone RPC signature preserved");
 #endif
         LateNativeHooks.Install(harmony);
-        Check(harmony.Calls.Count == 12 && NativeHookSafety.Validated.Count == 12, "registration attempted only once");
+        Check(harmony.Calls.Count == 14 && NativeHookSafety.Validated.Count == 14, "registration attempted only once");
 
         Reset();
         harmony = new HarmonyLib.Harmony();
         NativeHookSafety.FailMethod = "UpdateIK";
         LateNativeHooks.Install(harmony);
-        Check(harmony.Calls.Count == 9 && !harmony.Calls.Any(IsIk), "entire IK group validated before any patch");
+        Check(harmony.Calls.Count == 11 && !harmony.Calls.Any(IsIk), "entire IK group validated before any patch");
         Check(!LateNativeHooks.ManualIkReady, "failed validation leaves IK inactive");
         Check(harmony.Removed.Count == 0, "validation rejection never invokes Unpatch or creates a patcher");
         Check(harmony.Calls.Any(x => x.Name == "RPC_FireBullet"), "later unrelated groups still install");
@@ -93,13 +94,19 @@ internal static class Program
 
         Reset();
         harmony = new HarmonyLib.Harmony();
+        NativeHookSafety.FailMethod = "UpdateTrickInput";
+        LateNativeHooks.Install(harmony);
+        Check(!LateNativeHooks.CalibrationReady && !harmony.Calls.Any(x => x.Name == "ConsumeInputs"),
+            "both calibration hooks skipped if either fails validation");
+        Reset();
+        harmony = new HarmonyLib.Harmony();
         NativeHookSafety.RejectAll = true;
         LateNativeHooks.Install(harmony);
         Check(harmony.Calls.Count == 0 && !LateNativeHooks.ManualIkReady, "unsupported build or native backend installs nothing");
         Check(harmony.Removed.Count == 0, "unsupported build never calls patch or unpatch");
-        Check(Log.Lines.Count(x => x.Contains("group skipped")) == 7, "failure is isolated and reported per group");
+        Check(Log.Lines.Count(x => x.Contains("group skipped")) == 8, "failure is isolated and reported per group");
         LateNativeHooks.Install(harmony);
-        Check(Log.Lines.Count(x => x.Contains("group skipped")) == 7, "failed bootstrap is not retried on frame/update calls");
+        Check(Log.Lines.Count(x => x.Contains("group skipped")) == 8, "failed bootstrap is not retried on frame/update calls");
         CheckHairPolicy();
         Reset();
         harmony = new HarmonyLib.Harmony();
@@ -112,6 +119,12 @@ internal static class Program
 
     private static void CheckBuildProfiles()
     {
+        foreach (long rva in new long[] { 0x9A84F0, 0x9A8890 })
+        {
+            Check(NativeHookBuilds.ResolveRva(NativeHookBuilds.October27Hash, rva) == rva, "current calibration target");
+            ExpectRejected(NativeHookBuilds.October23Hash, rva, "no unaudited calibration fallback");
+            ExpectRejected(NativeHookBuilds.OriginalHash, rva, "no calibration on original build");
+        }
         Check(NativeHookBuilds.IsSupported(NativeHookBuilds.OriginalHash), "original game hash retained");
         Check(NativeHookBuilds.IsSupported(NativeHookBuilds.UpdatedHash), "updated game hash supported");
         Check(NativeHookBuilds.IsSupported(NativeHookBuilds.October21Hash), "October 21 game hash supported");
@@ -245,6 +258,8 @@ namespace rowemod.Mods
             Validated.Add(target);
         }
     }
+    internal static class CalibratedTrickStickPatch { private static void Postfix() { } }
+    internal static class CalibratedTrickSlotPatch { private static void Postfix() { } }
     internal static class HostPlayerLimitHostSetupPatch { private static void Prefix() { } }
     internal static class HostPlayerLimitStartGamePatch { private static void Prefix() { } }
     internal static class PlayerUserNameTargetSpawnPatch { private static void Postfix() { } }
@@ -275,7 +290,7 @@ namespace HarmonyLib
         internal readonly List<MethodInfo> Calls = new();
         internal readonly List<(MethodInfo Target, MethodInfo Patch)> Active = new();
         internal readonly List<(MethodInfo Target, MethodInfo Patch)> Removed = new();
-        public void Patch(MethodInfo target, HarmonyMethod prefix, HarmonyMethod postfix)
+        public void Patch(MethodInfo target, HarmonyMethod prefix, HarmonyMethod postfix, HarmonyMethod finalizer = null)
         {
             if (!NativeHookSafety.Validated.Contains(target)) throw new Exception("Patch ran before validation");
             Calls.Add(target);
@@ -298,6 +313,7 @@ namespace HarmonyLib
 }
 namespace UnityEngine
 {
+    internal struct Vector2 { }
     internal struct Vector3 { }
     internal struct Quaternion { }
     internal class Rigidbody { }
@@ -377,5 +393,14 @@ namespace Il2CppMashBox.Addons.ProtoDrone
         public void LocalSpawnBullet(UnityEngine.Vector3 pos, UnityEngine.Quaternion rot, UnityEngine.Vector3 velocity) { }
         public void RPC_FireBullet(UnityEngine.Vector3 pos, UnityEngine.Quaternion rot, UnityEngine.Vector3 velocity) { }
 #endif
+    }
+}
+
+namespace Il2CppMashBox.BMX_Physics_Development.Animancer_Test.Trick_System
+{
+    internal class TrickInputController
+    {
+        public void ConsumeInputs(UnityEngine.Vector2 input, int mask) { }
+        public void UpdateTrickInput() { }
     }
 }

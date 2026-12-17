@@ -34,13 +34,17 @@ namespace rowemod.Mods
 
         public static void DrawControls()
         {
-            Config.grindPoseData ??= new GrindPoseSettings();
-            Config.NormalizeGrindPoseSettings(Config.grindPoseData);
-
-            RefreshNativeMotionNames();
+            bool opening = !_expanded;
             _expanded = Menu.ModernFoldout("Grind Motion Mapping", _expanded);
             if (!_expanded)
                 return;
+
+            if (opening)
+            {
+                Config.grindPoseData ??= new GrindPoseSettings();
+                Config.NormalizeGrindPoseSettings(Config.grindPoseData);
+                RefreshNativeMotionNames();
+            }
 
             GUILayout.BeginVertical(Menu.UiPanelAltStyle);
             GUILayout.Label(
@@ -196,10 +200,14 @@ namespace rowemod.Mods
             LoggedRoutes.Clear();
         }
 
-        private static void RefreshNativeMotionNames()
+        internal static void RefreshNativeMotionNames()
         {
             try
             {
+                if (!_expanded)
+                    return;
+
+                NativeMotionNames.Clear();
                 GrindPoseDataSet[] dataSets = Resources.FindObjectsOfTypeAll<GrindPoseDataSet>();
                 foreach (GrindPoseDataSet dataSet in dataSets)
                 {

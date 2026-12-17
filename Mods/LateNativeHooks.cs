@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
+using Il2CppMashBox.BMX_Physics_Development.Animancer_Test.Trick_System;
 using Il2CppFusion;
 using Il2CppMashBox.Addons.NetworkingFusion;
 using Il2CppMashBox.Addons.ProtoDrone;
@@ -18,10 +19,11 @@ namespace rowemod.Mods
     /// Explicit allowlist replacing both early PatchAll and MelonLoader auto-patching.
     /// Addresses are audited across ALL Cpp2IL methods, including nested/generic types.
     /// </summary>
-    internal static class LateNativeHooks
+    internal static partial class LateNativeHooks
     {
         private static bool _attempted;
         private static readonly HashSet<string> ReadyGroups = new HashSet<string>();
+        internal static bool CalibrationReady => ReadyGroups.Contains("Trick calibration");
         internal static bool ManualIkReady => ReadyGroups.Contains("Manual IK");
 
         internal static void Install(global::HarmonyLib.Harmony harmony)
@@ -60,7 +62,12 @@ namespace rowemod.Mods
                     typeof(DroneControllerRpcFireBulletPatch),
                     new[] { typeof(Vector3), typeof(Quaternion), typeof(Vector3) },
                     new[] { typeof(int), typeof(double), typeof(Vector3), typeof(Quaternion), typeof(Vector3) }));
-            Log.Msg($"[NativeHooks] Late registration complete: {ReadyGroups.Count}/7 feature groups ready. No blanket PatchAll.");
+            InstallGroup(harmony, "Trick calibration",
+                new Hook(typeof(TrickInputController), "ConsumeInputs", 0x9A84F0,
+                    typeof(CalibratedTrickStickPatch), typeof(Vector2), typeof(int)),
+                new Hook(typeof(TrickInputController), "UpdateTrickInput", 0x9A8890,
+                    typeof(CalibratedTrickSlotPatch)));
+            Log.Msg($"[NativeHooks] Late registration complete: {ReadyGroups.Count}/8 feature groups ready. No blanket PatchAll.");
         }
 
         private static void InstallGroup(global::HarmonyLib.Harmony harmony, string name, params Hook[] hooks)
@@ -75,7 +82,8 @@ namespace rowemod.Mods
                     hook.PatchAttempted = true;
                     harmony.Patch(hook.Target,
                         prefix: hook.Prefix == null ? null : new HarmonyMethod(hook.Prefix),
-                        postfix: hook.Postfix == null ? null : new HarmonyMethod(hook.Postfix));
+                        postfix: hook.Postfix == null ? null : new HarmonyMethod(hook.Postfix),
+                        finalizer: hook.Finalizer == null ? null : new HarmonyMethod(hook.Finalizer));
                 }
                 ReadyGroups.Add(name);
                 Log.Msg($"[NativeHooks] {name}: installed {hooks.Length} verified native target(s).");
@@ -91,6 +99,7 @@ namespace rowemod.Mods
                         continue;
                     TryRemove(harmony, hook.Target, hook.Prefix);
                     TryRemove(harmony, hook.Target, hook.Postfix);
+                    TryRemove(harmony, hook.Target, hook.Finalizer);
                 }
                 Log.Warning($"[NativeHooks] {name} hooks unavailable; group skipped. {ex}");
             }
@@ -117,6 +126,7 @@ namespace rowemod.Mods
             internal MethodInfo Target;
             internal MethodInfo Prefix;
             internal MethodInfo Postfix;
+            internal MethodInfo Finalizer;
             internal bool PatchAttempted;
 
             internal Hook(Type type, string method, long rva, Type patch, params Type[] arguments)
@@ -157,7 +167,8 @@ namespace rowemod.Mods
                     Target = AccessTools.DeclaredMethod(type, _method, _alternateArguments);
                 Prefix = AccessTools.DeclaredMethod(_patch, "Prefix");
                 Postfix = AccessTools.DeclaredMethod(_patch, "Postfix");
-                if (Prefix == null && Postfix == null)
+                Finalizer = AccessTools.DeclaredMethod(_patch, "Finalizer");
+                if (Prefix == null && Postfix == null && Finalizer == null)
                     throw new InvalidOperationException($"No patch methods for {_patch.Name}.");
                 NativeHookSafety.Validate(Target, _rva);
                 if (_patch == typeof(CustomEquipCompletionPatch))

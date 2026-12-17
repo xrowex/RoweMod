@@ -125,8 +125,8 @@ namespace rowemod
                 "vehicle tuning motor speed force acceleration spin stops damping preset inspector proto bmx finish spins facing forward landing assist", "Vehicle Tuning"),
 
             new PageDefinition(MenuPage.TrickMapping, MenuArea.Tricks, "Trick Mapping",
-                "Bind and search all eight directions in each trick set.", Tab.Tricks,
-                "tricks bindings input map direction up down left right animation bind", "Trick Mapping"),
+                "Map tricks, calibrate stick directions and preview your bindings.", Tab.Tricks,
+                "tricks bindings input map direction up down left right animation bind calibration controller stick deadzone sensitivity", "Trick Mapping"),
             new PageDefinition(MenuPage.GrindPoses, MenuArea.Tricks, "Grind Poses",
                 "Tune grind transitions, rider offsets, bike controls, sparks, and pose presets.", Tab.Grinds,
                 "grind pose peg sparks ching volume pitch crank tooth smith feeble luc-e", "Grind Poses"),
@@ -342,16 +342,17 @@ namespace rowemod
 
             EnsureNavigationInitialized();
             AreaDefinition area = FindArea(_selectedArea);
-            int columns = GetSubNavigationColumns(GetContentWidth() - (UiInnerPadding * 2f), area.Pages.Length);
+            int columns = GetSubNavigationColumns(GetContentWidth(), area.Pages.Length);
             return Mathf.CeilToInt(area.Pages.Length / (float)columns);
         }
 
         private static float GetNavigationHeaderHeight()
         {
-            float headerBodyHeight = 112f * UiScale;
-            int rows = GetSubNavigationRows();
-            return headerBodyHeight + (rows * (44f * UiScale));
+            return (NavigationTitleHeight + GetSubNavigationRows() * NavigationRowHeight) * UiScale;
         }
+
+        private const float NavigationTitleHeight = 80f;
+        private const float NavigationRowHeight = 40f;
 
         private static void DrawNavigationHeader()
         {
@@ -360,29 +361,15 @@ namespace rowemod
             bool searching = !string.IsNullOrWhiteSpace(_menuSearch);
             float headerHeight = GetNavigationHeaderHeight();
             Rect headerRect = new Rect(GetContentX(), UiTitleBarHeight + UiOuterPadding, GetContentWidth(), headerHeight);
-            GUI.Box(headerRect, GUIContent.none, tabBarStyle);
-
-            float resetWidth = page.ResetScope == null || searching ? 0f : 156f * UiScale;
-            float textWidth = headerRect.width - (UiInnerPadding * 2f) - (resetWidth > 0f ? resetWidth + UiInnerPadding : 0f);
-            Rect eyebrowRect = new Rect(headerRect.x + UiInnerPadding, headerRect.y + (10f * UiScale),
-                textWidth, 17f * UiScale);
-            GUI.Label(eyebrowRect, searching ? "SEARCH" : GetAreaLabel(_selectedArea).ToUpperInvariant(), pageEyebrowStyle);
-            Rect titleRect = new Rect(headerRect.x + UiInnerPadding, headerRect.y + (27f * UiScale),
-                textWidth, 38f * UiScale);
-            GUI.Label(titleRect, searching ? "Find Settings" : page.Label, pageTitleStyle ?? sectionHeaderStyle);
-            Rect detailRect = new Rect(headerRect.x + UiInnerPadding, headerRect.y + (67f * UiScale),
-                textWidth, 38f * UiScale);
-            GUI.Label(detailRect,
-                searching ? "Search by player-facing names, technical names, or common phrases." : page.Description,
-                UiMutedWrappedStyle);
+            float resetWidth = page.ResetScope == null || searching ? 0f : 168f * UiScale;
+            float textWidth = headerRect.width - resetWidth - UiInnerPadding;
+            GUI.Label(new Rect(headerRect.x, headerRect.y, textWidth, 36f * UiScale),
+                searching ? "Find Settings" : page.Label, pageTitleStyle ?? sectionHeaderStyle);
+            GUI.Label(new Rect(headerRect.x, headerRect.y + 37f * UiScale, textWidth, 42f * UiScale),
+                searching ? "Search by name, technical term or phrase." : page.Description, UiMutedWrappedStyle);
 
             if (resetWidth > 0f)
-            {
                 DrawPageResetButton(page, headerRect, resetWidth);
-                Rect scopeRect = new Rect(headerRect.xMax - UiInnerPadding - resetWidth,
-                    headerRect.y + (70f * UiScale), resetWidth, 20f * UiScale);
-                GUI.Label(scopeRect, $"Scope: {page.ResetScope}", subtleLabelStyle);
-            }
 
             if (!searching)
                 DrawSubNavigation(headerRect, FindArea(_selectedArea));
@@ -394,9 +381,9 @@ namespace rowemod
                 _resetConfirmationActive = false;
 
             bool confirming = _resetConfirmationActive && _resetConfirmationPage == page.Page;
-            Rect buttonRect = new Rect(headerRect.xMax - UiInnerPadding - width,
-                headerRect.y + (24f * UiScale), width, 40f * UiScale);
-            string label = confirming ? "Confirm Restore" : "Restore Defaults";
+            Rect buttonRect = new Rect(headerRect.xMax - width,
+                headerRect.y + (12f * UiScale), width, 38f * UiScale);
+            string label = confirming ? "Confirm Restore" : $"Reset {page.ResetScope}";
             GUIStyle style = confirming
                 ? redButtonStyle ?? highQualityButtonStyle
                 : highQualityButtonStyle;
@@ -418,17 +405,13 @@ namespace rowemod
 
         private static void DrawSubNavigation(Rect headerRect, AreaDefinition area)
         {
-            float left = headerRect.x + UiInnerPadding;
-            float availableWidth = headerRect.width - (UiInnerPadding * 2f);
+            float left = headerRect.x;
+            float availableWidth = headerRect.width;
             int columns = GetSubNavigationColumns(availableWidth, area.Pages.Length);
             float tabGap = 4f * UiScale;
             float buttonWidth = (availableWidth - ((columns - 1) * tabGap)) / columns;
-            float y = headerRect.y + (112f * UiScale);
-
-            // A visible rail makes this read as page navigation instead of a row of links.
-            DrawSolidColorRect(
-                new Rect(left, y - (1f * UiScale), availableWidth, 1f * UiScale),
-                uiBorderColor);
+            float y = headerRect.y + NavigationTitleHeight * UiScale;
+            DrawSolidColorRect(new Rect(left, headerRect.yMax - 1f, availableWidth, 1f), uiBorderColor);
 
             for (int i = 0; i < area.Pages.Length; i++)
             {
@@ -437,9 +420,9 @@ namespace rowemod
                 PageDefinition page = FindPage(area.Pages[i]);
                 Rect buttonRect = new Rect(
                     left + column * (buttonWidth + tabGap),
-                    y + row * (44f * UiScale),
+                    y + row * (NavigationRowHeight * UiScale),
                     buttonWidth,
-                    42f * UiScale);
+                    NavigationRowHeight * UiScale);
                 bool selected = page.Page == _selectedPage;
                 if (GUI.Button(buttonRect, page.Label, selected ? subTabActiveButtonStyle : subTabButtonStyle))
                     SelectPage(page.Page);
@@ -448,7 +431,7 @@ namespace rowemod
                 {
                     Rect indicatorRect = new Rect(
                         buttonRect.x + (10f * UiScale),
-                        buttonRect.y + (1f * UiScale),
+                        buttonRect.yMax - (3f * UiScale),
                         Mathf.Max(8f * UiScale, buttonRect.width - (20f * UiScale)),
                         3f * UiScale);
                     DrawSolidColorRect(indicatorRect, uiAccentColor);
@@ -522,18 +505,6 @@ namespace rowemod
                     SelectArea(area.Area);
                 }
 
-                if (selected)
-                {
-                    Rect indicatorRect = new Rect(buttonRect.x + (2f * UiScale),
-                        buttonRect.y + (7f * UiScale),
-                        4f * UiScale,
-                        buttonRect.height - (14f * UiScale));
-                    if (tabIndicatorTexture != null)
-                        GUI.DrawTexture(indicatorRect, tabIndicatorTexture);
-                    else
-                        DrawSolidColorRect(indicatorRect, uiAccentColor);
-                }
-
                 y += UiNavButtonHeight + UiTabSpacing;
             }
 
@@ -543,9 +514,9 @@ namespace rowemod
             GUI.Label(new Rect(UiOuterPadding, hintY, navWidth, 18f * UiScale),
                 "D-pad Navigate  A Select", subtleLabelStyle);
             GUI.Label(new Rect(UiOuterPadding, hintY + (18f * UiScale), navWidth, 18f * UiScale),
-                "B Close  RS Scroll", subtleLabelStyle);
+                TrickMods.CalibrationOpen ? "B Back  RS Test" : "B Close  RS Scroll", subtleLabelStyle);
             GUI.Label(new Rect(UiOuterPadding, hintY + (36f * UiScale), navWidth, 18f * UiScale),
-                "LB/RB Area  LT/RT Page", subtleLabelStyle);
+                TrickMods.CalibrationOpen ? "LB/RB/LT/RT  Trick set" : "LB/RB Area  LT/RT Page", subtleLabelStyle);
         }
 
         private static void SelectArea(MenuArea area)
@@ -633,6 +604,8 @@ namespace rowemod
             ResetControllerNavigation();
             SetCurrentTab(definition.LegacyTab);
 
+            if (definition.Page == MenuPage.RideVehicleTuning)
+                RuntimeVehicleTuneResetSupport.OnVehiclePageOpened();
             if (definition.Page == MenuPage.GraphicsSceneLights)
                 RefreshSceneLightCache();
         }

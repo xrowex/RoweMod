@@ -16,6 +16,7 @@ namespace rowemod.Mods
         private static Vector2 _scroll;
         private static string _newPresetName = string.Empty;
         private static int _selectedPresetIndex;
+        private static readonly Menu.BrowserList<List<string>> Presets = new(_ => GetNames());
 
         private static string PresetDirectory =>
             Path.Combine(MelonEnvironment.ModsDirectory, "RoweMod", "PhysicsPresets");
@@ -33,13 +34,14 @@ namespace rowemod.Mods
                 if (!string.IsNullOrWhiteSpace(name))
                 {
                     Save(name);
+                    Presets.Invalidate();
                     _newPresetName = string.Empty;
                     GUI.FocusControl(null);
                 }
             }
             GUILayout.EndHorizontal();
 
-            List<string> presets = GetNames();
+            List<string> presets = Presets.Get();
             if (presets.Count == 0)
             {
                 GUILayout.Label("No Physics presets saved yet.", Menu.UiMutedWrappedStyle);
@@ -66,6 +68,7 @@ namespace rowemod.Mods
                         GUILayout.Width(36f * Menu.EffectiveUiScale), GUILayout.Height(32f * Menu.EffectiveUiScale)))
                 {
                     Delete(name);
+                    Presets.Invalidate();
                     deleted = true;
                     _selectedPresetIndex = Mathf.Max(0, _selectedPresetIndex - 1);
                 }

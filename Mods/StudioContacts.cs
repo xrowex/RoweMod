@@ -4,7 +4,7 @@ using Il2CppMashBox.Core.Runtime.InverseKinematics;
 
 namespace rowemod.Mods
 {
-    internal static class StudioContacts
+    internal static partial class StudioContacts
     {
         internal static UnityIKLimb Limb(UnityEngine.Object reference)
         {
@@ -39,14 +39,6 @@ namespace rowemod.Mods
         }
         internal static int TargetIDFromControl(float y) => Mathf.Max(0, Mathf.FloorToInt((y + .05f) * 10f));
         internal static float TargetControlFromIndex(int index) => index * .1f;
-        internal static Quaternion GoalFromBoneRotation(int limb, Quaternion rotation) =>
-            limb < 2 ? rotation * Quaternion.AngleAxis(limb == 0 ? -90f : 90f, Vector3.up) : rotation;
-        internal static Quaternion BoneRotationFromGoal(int limb, Quaternion rotation)
-        {
-            // Streets submits palm-space IK rotations. The BMX wrist bones are
-            // quarter-turned around that goal's Y axis, in opposite directions.
-            return limb < 2 ? rotation * Quaternion.AngleAxis(limb == 0 ? 90f : -90f, Vector3.up) : rotation;
-        }
         internal static float Weight(StudioVariation variation, int phase, int limb, float time, float native) =>
             variation?.Contact(phase, limb, time) switch { StudioContactMode.Locked => 1, StudioContactMode.Free => 0, _ => Mathf.Clamp01(native) };
         internal static float Gap(Animator rider, int limb, Vector3 goal, Quaternion rotation, bool soleGoal = true)

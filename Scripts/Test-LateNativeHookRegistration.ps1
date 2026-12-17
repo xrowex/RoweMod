@@ -46,6 +46,8 @@ try {
     })
     if ($equipCoroutines.Count -ne 1) { throw 'Missing or ambiguous audited equip coroutine wrapper.' }
     $specs = @(
+        @('CalibratedTrickStickPatch', 'TrickInputController', 'ConsumeInputs', 2),
+        @('CalibratedTrickSlotPatch', 'TrickInputController', 'UpdateTrickInput', 0),
         @('HostPlayerLimitHostSetupPatch', 'FusionBootstrap', 'DrawServerBrowserHostMapControls', 1),
         @('HostPlayerLimitStartGamePatch', 'NetworkRunner', 'StartGame', 1),
         @('PlayerUserNameTargetSpawnPatch', 'NetworkPlayer', 'Spawned', 0),
@@ -65,11 +67,21 @@ try {
         $_.OpCode.Name -eq 'newobj' -and $_.Operand.DeclaringType.FullName -eq 'rowemod.Mods.LateNativeHooks/Hook'
     })
     if ($newHooks.Count -ne $specs.Count) { throw 'Registry target count differs from audited coverage.' }
+    $studioInstall = $registrar.Methods | Where-Object Name -eq 'EnsureRagdollMotors'
+    $studioSpecs = @(
+        @('StudioRagdollMotorPatch', 'AnimatedRagdollJoint', 'UpdateInternal', 7),
+        @('StudioRagdollPidPatch', 'AnimatedRagdollJoint', 'UpdatePID', 1),
+        @('StudioRagdollReducerPatch', 'AnimatedRagdollJoint', 'MoveAndRotateTowardsReducer', 2)
+    )
+    if (@($studioInstall.Body.Instructions | Where-Object {
+        $_.OpCode.Name -eq 'newobj' -and $_.Operand.DeclaringType.FullName -eq 'rowemod.Mods.LateNativeHooks/Hook'
+    }).Count -ne $studioSpecs.Count) { throw 'Studio ragdoll registration differs from audited coverage.' }
     $patchCount = 0
-    foreach ($spec in $specs) {
+    foreach ($spec in ($specs + $studioSpecs)) {
         $patch = $mod.MainModule.GetType("rowemod.Mods.$($spec[0])")
         if ($null -eq $patch) { throw "Missing patch class $($spec[0])" }
-        $references = @($install.Body.Instructions | Where-Object {
+        $registration = if ($spec[1] -eq 'AnimatedRagdollJoint') { $studioInstall } else { $install }
+        $references = @($registration.Body.Instructions | Where-Object {
             $_.OpCode.Name -eq 'ldtoken' -and $_.Operand.FullName -eq $patch.FullName
         })
         if ($references.Count -ne 1) { throw "Patch not registered exactly once: $($patch.Name)" }
@@ -98,7 +110,7 @@ try {
                 }
             }
         }
-        foreach ($method in $patch.Methods | Where-Object { $_.Name -in @('Prefix', 'Postfix') }) {
+        foreach ($method in $patch.Methods | Where-Object { $_.Name -in @('Prefix', 'Postfix', 'Finalizer') }) {
             $patchCount++
             if (-not $method.IsStatic) { throw "Non-static patch: $($method.FullName)" }
             foreach ($parameter in $method.Parameters) {
@@ -106,6 +118,10 @@ try {
                 if ($parameter.Name -eq '__instance') { $expected = $target.DeclaringType.FullName }
                 elseif ($parameter.Name -eq '__runOriginal') { $expected = 'System.Boolean' }
                 elseif ($parameter.Name -eq '__result') { $expected = $target.ReturnType.FullName }
+                elseif ($parameter.Name -eq '__state' -and $patch.Name -eq 'StudioRagdollPidPatch') {
+                    $expected = 'System.Single'
+                    if ($method.Name -eq 'Prefix' -and !$parameter.IsOut) { throw 'PID prefix must capture original positional strength.' }
+                }
                 elseif ($parameter.Name -match '^__(\d+)$') {
                     $index = [int]$Matches[1]
                     if ($index -ge $target.Parameters.Count) { throw "Argument index out of bounds: $($method.FullName)" }
@@ -121,7 +137,7 @@ try {
     if ($mod.MainModule.GetTypeReferences() | Where-Object { $_.Name -match '^_EnumEquip_d__\d+$' }) {
         throw 'Generated equip coroutine remains a hard assembly reference; missing wrappers can abort startup during JIT compilation.'
     }
-    Write-Output "PASS: no blanket/automatic/early patching; all $($specs.Count) late targets covered; $patchCount real compiled prefix/postfix signatures match installed wrappers."
+    Write-Output "PASS: no blanket/automatic/early patching; $($specs.Count) standard and $($studioSpecs.Count) Studio targets covered; $patchCount compiled signatures match wrappers."
 }
 finally {
     $mod.Dispose()

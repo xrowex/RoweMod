@@ -18,6 +18,8 @@ namespace rowemod.Mods
         internal SyncTrickAnimationData Data;
         internal AnimationClip[] Stock;
         internal AnimancerState RiderState, BikeState;
+        internal float FireElapsed;
+        internal bool ControllerActive;
         internal AnimationClip Clip(int phase, bool bike, bool mirror = false)
         {
             if (Stock != null) return Stock[phase + (bike ? 4 : 0) + (mirror ? 8 : 0)];
@@ -99,7 +101,8 @@ namespace rowemod.Mods
                 (layer.Weight < .001f && (brain._trickController == null || brain._trickController._phase == TrickControllerV2.Phase.Idle)))
                 return false;
             source = new StudioSource { Key = GetDataKey(data), Name = TrickName(data), Data = data,
-                RiderState = state, BikeState = animator.VehicleTrick?.CurrentState };
+                RiderState = state, BikeState = animator.VehicleTrick?.CurrentState, FireElapsed = brain.TimeSinceLastFire,
+                ControllerActive = brain._trickController != null && brain._trickController._phase != TrickControllerV2.Phase.Idle };
             // Some tricks share clips in both directions. Prefer the animator's active mirror route.
             bool matched = false;
             bool activeMirror = animator.Mirror;
@@ -147,6 +150,9 @@ namespace rowemod.Mods
         private static bool animatorContactMirror;
         private static float animatorContactWeight;
         private static readonly StudioContactKey[] animatorKeys = new StudioContactKey[4];
+        private static readonly StudioContactKey releasedContact = new() { Mode = StudioContactMode.Free };
+        private static StudioContactKey PlaybackContact(StudioVariation variation, int phase, int limb, float time, bool mirror) =>
+            StudioRagdoll.FreeContact(limb) ? releasedContact : variation.ContactKeyAt(phase, mirror ? limb ^ 1 : limb, time);
         private static readonly UnityIKLimb[] animatorLimbs = new UnityIKLimb[4];
         private static readonly (Transform node, Vector3 position)[] originalSelectors = new (Transform, Vector3)[4];
         private static readonly (float position, float rotation)[] originalLimbWeights = new (float, float)[4];
@@ -175,7 +181,7 @@ namespace rowemod.Mods
             try
             {
                 if (!TryActiveVariation(out var variation, out int phase, out float time, out float weight, out bool mirror, out var rider, out var bike, out _, out _) ||
-                    variation.Contacts.Count == 0) return;
+                    (variation.Contacts.Count == 0 && !StudioRagdoll.Any)) return;
 
                 var limbs = Limbs(human);
                 animatorContactOwner = human;
@@ -187,7 +193,7 @@ namespace rowemod.Mods
                 {
                     var limb = limbs[i];
                     if (limb == null || limb._animator != rider) continue;
-                    var contact = variation.ContactKeyAt(phase, mirror ? i ^ 1 : i, time);
+                    var contact = PlaybackContact(variation, phase, i, time, mirror);
                     if (contact == null || contact.Mode == StudioContactMode.Auto) continue;
                     animatorKeys[i] = contact;
                     animatorLimbs[i] = limb;
@@ -253,7 +259,12 @@ namespace rowemod.Mods
                         else if (key.UseBikeTarget && StudioContacts.NativeTarget(limb, key.TargetId) is { } target)
                         {
                             position = target.transform.TransformPoint(limb._positionOffset);
-                            if (limb.Target != target) rotation = target.transform.rotation * Quaternion.Euler(limb._rotationOffset);
+                            rotation = target.transform.rotation * Quaternion.Euler(limb._rotationOffset);
+                            var socket = PhysicalSocket(animatorContactBike, target);
+                            var end = rider.GetBoneTransform(StudioContacts.End[i]);
+                            if (socket != null && socket.UseExplicitAnchor && socket._target != null && end != null)
+                                position = StudioContacts.AttachmentPosition(socket._target, socket.ExplicitAnchor,
+                                    StudioContacts.BoneRotationFromGoal(i, rotation), end.lossyScale) + position - target.transform.position;
                         }
                         rider.SetIKPosition(limb._Type, position);
                         rider.SetIKRotation(limb._Type, rotation);
@@ -295,6 +306,8 @@ namespace rowemod.Mods
 
         internal static void Restore()
         {
+            StudioRideComparison.EndCapture();
+            StudioRagdoll.Restore();
             RestorePose();
             RestorePhysicalContacts();
             RestoreAnimatorContacts();
@@ -369,12 +382,19 @@ namespace rowemod.Mods
             try
             {
                 if (!TryActiveVariation(out var variation, out int phase, out float time, out _, out bool mirror,
-                        out var rider, out var bike, out _, out _) || variation.Contacts.Count == 0)
+                        out var rider, out var bike, out _, out _))
                 {
+                    StudioRagdoll.Restore();
                     RestorePhysicalContacts();
                     return;
                 }
 
+                StudioRagdoll.Sync(variation, phase, time, mirror, rider);
+                if (variation.Contacts.Count == 0 && !StudioRagdoll.Any)
+                {
+                    RestorePhysicalContacts();
+                    return;
+                }
                 var human = rider.GetComponentInChildren<HumanIK>(true) ?? rider.GetComponentInParent<HumanIK>();
                 ApplyPhysicalContacts(variation, phase, time, mirror, rider, bike, Limbs(human));
             }
@@ -382,6 +402,7 @@ namespace rowemod.Mods
             {
                 if (lastContactFailure != ex.Message) Log.Warning("[AnimationStudio] Could not update physical contact: " + ex.Message);
                 lastContactFailure = ex.Message;
+                StudioRagdoll.Restore();
                 RestorePhysicalContacts();
             }
         }
@@ -391,7 +412,7 @@ namespace rowemod.Mods
         {
             for (int i = 0; i < StudioTargets.Effectors.Length; i++)
             {
-                var key = variation.ContactKeyAt(phase, mirror ? i ^ 1 : i, time);
+                var key = PlaybackContact(variation, phase, i, time, mirror);
                 var limb = limbs?[i];
                 var target = key?.UseBikeTarget == true && limb != null && limb._animator == rider
                     ? StudioContacts.NativeTarget(limb, key.TargetId) : null;
@@ -515,10 +536,13 @@ namespace rowemod.Mods
                 if (!TryActiveVariation(out var variation, out int phase, out float time, out _,
                     out bool mirror, out var rider, out var bike, out float phaseProgress, out var source))
                 {
+                    StudioRideComparison.EndCapture();
+                    StudioRagdoll.Restore();
                     RestorePhysicalContacts();
                     ResetBlendTransition();
                     return;
                 }
+                StudioRideComparison.Observe(variation, source, phase, time, phaseProgress, mirror, rider, bike);
                 int fromPhase = ObservePhase(variation, rider, mirror, phase, time, phaseProgress);
                 ObserveState(riderStates, phase, source.RiderState);
                 var bikeClip = source.Clip(phase, true, mirror);
@@ -528,31 +552,36 @@ namespace rowemod.Mods
                 AppliedFrames++;
                 LastApplied = variation.Name;
                 bool hasPoseOffsets = variation.Keys.Count > 0 || blendWeight > 0f;
-                if (!hasPoseOffsets && variation.Contacts.Count == 0) return;
+                if (!hasPoseOffsets && variation.Contacts.Count == 0 && !StudioRagdoll.Any) return;
 
                 var human = rider.GetComponentInChildren<HumanIK>(true) ?? rider.GetComponentInParent<HumanIK>();
                 var limbs = human == null ? null : Limbs(human);
                 // Native target activation can restore joint permission after the
                 // fixed-step pass. Reassert the authored contact after animation too.
-                if (variation.Contacts.Count > 0) ApplyPhysicalContacts(variation, phase, time, mirror, rider, bike, limbs);
+                if (variation.Contacts.Count > 0 || StudioRagdoll.Any) ApplyPhysicalContacts(variation, phase, time, mirror, rider, bike, limbs);
                 if (!hasPoseOffsets) return;
                 var goals = new (Transform joint, Transform end, Vector3 local, Quaternion rotation, float weight)[4];
+                var lockedTargets = new IKTarget[4];
                 if (limbs != null)
                     for (int i = 0; i < 4; i++)
                     {
                         var limb = limbs[i];
-                        if (limb == null || limb._animator != rider) continue;
+                        if (limb == null || limb._animator != rider || StudioRagdoll.FreeContact(i)) continue;
                         int editedLimb = mirror ? i ^ 1 : i;
                         var key = variation.ContactKeyAt(phase, editedLimb, time);
                         float contact = StudioContacts.Weight(variation, phase, editedLimb, time, limb._finalPositionWeight);
                         if (contact < .0001f) continue;
                         int targetID = key?.HasAnchor == true || key?.UseBikeTarget == true ? key.TargetId : limb.Target?.TargetID ?? limb._currentTargetID;
-                        var joint = StudioContacts.BikeJoint(bike, i, targetID);
+                        var nativeTarget = key?.UseBikeTarget == true ? StudioContacts.NativeTarget(limb, key.TargetId) : limb.Target;
+                        var joint = key?.HasAnchor == true ? StudioContacts.BikeJoint(bike, i, targetID) :
+                            nativeTarget != null ? nativeTarget.transform : StudioContacts.BikeJoint(bike, i, targetID);
                         var end = rider.GetBoneTransform(StudioContacts.End[i]);
                         if (joint == null || end == null) continue;
-                        // Transport the pose Unity actually solved, including target
-                        // blending, wrist roll and reach limits, through our authored offset.
+                        // Carry inherited IK in its physical target space. The animation
+                        // joint can move independently while the visible grip stays put.
                         goals[i] = (joint, end, joint.InverseTransformPoint(end.position), Quaternion.Inverse(joint.rotation) * end.rotation, contact);
+                        if (key?.UseBikeTarget == true && !key.HasAnchor)
+                            lockedTargets[i] = nativeTarget;
                     }
                 StudioBikeGeometry geometry = null;
                 void ApplyTrack(string target, StudioPose pose, float poseWeight, bool isBike)
@@ -596,6 +625,26 @@ namespace rowemod.Mods
                         var goal = goals[i]; if (goal.joint == null) continue;
                         Vector3 position = goal.joint.TransformPoint(goal.local);
                         Quaternion rotation = goal.joint.rotation * goal.rotation;
+                        var target = lockedTargets[i];
+                        if (target != null)
+                        {
+                            // Named locks follow the physical grip/seat/pedal that the player sees.
+                            // The animation joint can be displaced from that body during a trick.
+                            if (target._hasWristRollParent && target.transform.parent is { } pivot && pivot != null)
+                            {
+                                int rollerState = applied.Count;
+                                Apply(pivot, default, 0f);
+                                float forward = target.WristRollForwardOffset;
+                                float roll = (target._isLeftWrist ? 180f + forward : -forward) + target.ExtraWristRoll;
+                                StudioContacts.RollWrist(pivot, Quaternion.identity, roll, goal.end.parent);
+                                applied[rollerState].After = pivot.localRotation;
+                            }
+                            (position, rotation) = StudioContacts.TargetGoal(i, target.transform, limbs[i]._positionOffset, limbs[i]._rotationOffset);
+                            var socket = PhysicalSocket(bike, target);
+                            if (socket != null && socket.UseExplicitAnchor && socket._target != null)
+                                position = StudioContacts.AttachmentPosition(socket._target, socket.ExplicitAnchor, rotation, goal.end.lossyScale) +
+                                    position - target.transform.position;
+                        }
                         if ((goal.end.position - position).sqrMagnitude < .000004f && Quaternion.Angle(goal.end.rotation, rotation) < .1f) continue;
                         int start = applied.Count;
                         foreach (var bone in new[] { StudioContacts.Upper[i], StudioContacts.Middle[i], StudioContacts.End[i] }) Apply(rider.GetBoneTransform(bone), default, 0);

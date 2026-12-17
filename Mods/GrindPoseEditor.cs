@@ -105,6 +105,7 @@ namespace rowemod.Mods
             if (Menu.SecondaryButton("Refresh Poses", GUILayout.Width(130f), GUILayout.Height(26f)))
             {
                 RefreshPoseCache(true);
+                GrindInputRemap.RefreshNativeMotionNames();
             }
             GUILayout.FlexibleSpace();
             Menu.EndToolbar();
@@ -358,6 +359,7 @@ namespace rowemod.Mods
             if (firstEnter)
             {
                 RefreshPoseCache();
+                GrindInputRemap.RefreshNativeMotionNames();
                 RefreshPresetCache();
                 _forcedPoseAppliedThisOpen = ApplyForcedPoseFromSelection("tab-enter");
                 InvokeAnimatedOnJumpOncePerOpen();

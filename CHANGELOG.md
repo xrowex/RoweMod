@@ -1,5 +1,27 @@
 # Changelog
 
+## 3.3.28
+
+### Animation Studio
+
+- Copy a whole pose with Ctrl+C and paste it at the playhead in another clip with Ctrl+V.
+- Set when each hand or foot grips the bike or moves freely. Locked contacts follow the bike’s physical anchors during tricks.
+- Keyframe ragdoll strength on individual limbs while keeping joint limits. Use Compare last ride to check your saved variation against gameplay.
+- Open the five-step tutorial from the animation list.
+
+### Controller Calibration Studio
+
+- Open Tricks → Trick Mapping → Calibration to preview the right stick and see which trick a direction selects.
+- Adjust horizontal, vertical and diagonal zones, tune X and Y deadzones and sensitivity, and save three named profiles. Calibration starts off. Turn on Use calibration in gameplay to activate it.
+
+### Menus and performance
+
+- Refreshed menu navigation and main-menu buttons, including their colors when returning from a ride.
+- Reduced repeated file scans and vehicle settings lookups while menus are open.
+- Includes the stock rider arm and skin repairs from 3.3.27.
+
+Calibration and per-limb ragdoll controls depend on the supported BMX Streets build. Tested on Steam build 26257400.
+
 ## 3.3.27
 
 - Restored missing arms and hands for Bruno Hoffman, Sean Burns, Chase Hawk, Corey Walsh, Dakota Roche, Dan Lacey, Maxime Charveron, Ryan Williams and Sean Ricany.

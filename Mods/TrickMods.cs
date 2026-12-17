@@ -18,7 +18,7 @@ using StringComparison = System.StringComparison;
 
 namespace rowemod.Mods
 {
-    internal class TrickMods
+    internal partial class TrickMods
     {
         #region Fields and Properties
 
@@ -388,6 +388,7 @@ namespace rowemod.Mods
 
 
         private static string _uiSearch = "";
+        private static readonly Dictionary<string, bool> _searchFoldouts = new();
         private static string _presetName = "";
         private static string _selectedPresetName = "";
         private static string _presetStatus = "Save and restore trick toggles, replacements, and animation overrides.";
@@ -450,6 +451,12 @@ namespace rowemod.Mods
             if (Config.trickAnimationDebugSettings == null)
                 Config.trickAnimationDebugSettings = new TrickAnimationDebugSettings();
 
+            if (CalibrationOpen)
+            {
+                DrawCalibration();
+                return;
+            }
+
             Menu.BeginToolbar();
             if (compactLayout)
             {
@@ -466,14 +473,23 @@ namespace rowemod.Mods
                 GUILayout.Space(8f);
             }
 
-            GUILayout.Label("Find mapping", _toolbarLabel, GUILayout.Width(compactLayout ? 78f : 92f));
+            if (Menu.ControllerButton("trick_calibrate", "Calibration", _pill,
+                    GUILayout.Width(122f * Menu.EffectiveUiScale), GUILayout.Height(36f * Menu.EffectiveUiScale)))
+                SetCalibration(true);
+
+            GUILayout.Space(6f);
+            GUILayout.Label("Find", _toolbarLabel, GUILayout.Width(38f * Menu.EffectiveUiScale));
             GUI.SetNextControlName("trickSearch");
             var newSearch = GUILayout.TextField(
                 _uiSearch,
                 _searchField,
-                GUILayout.Width(compactLayout ? 170f : 240f),
+                GUILayout.Width(Mathf.Clamp(Menu.ActiveContentWidth / Menu.EffectiveUiScale - (compactLayout ? 710f : 505f), 60f, 180f) * Menu.EffectiveUiScale),
                 GUILayout.Height(24));
-            if (newSearch != _uiSearch) _uiSearch = newSearch;
+            if (newSearch != _uiSearch)
+            {
+                _searchFoldouts.Clear();
+                _uiSearch = newSearch;
+            }
 
             string presetLabel = string.IsNullOrWhiteSpace(_selectedPresetName)
                 ? "Presets"
@@ -703,9 +719,11 @@ namespace rowemod.Mods
 
                 GUILayout.BeginVertical(_setBlock);
                 GUILayout.BeginHorizontal();
-                bool currentFold = _foldouts.TryGetValue(setKey, out var f) ? f : true;
+                bool searching = !string.IsNullOrWhiteSpace(_uiSearch);
+                var foldouts = searching ? _searchFoldouts : _foldouts;
+                bool currentFold = foldouts.TryGetValue(setKey, out var f) ? f : searching || visibleSetCount == 1;
                 bool newFold = DrawSetFoldout(currentFold, setDisplay);
-                _foldouts[setKey] = newFold;
+                foldouts[setKey] = newFold;
 
                 GUILayout.FlexibleSpace();
                 GetEnabledCount(setKey, set, out int enabledCount, out int totalCount);
@@ -986,7 +1004,7 @@ namespace rowemod.Mods
                 return;
             }
 
-            if (!_previewEnabled)
+            if (CalibrationOpen || !_previewEnabled)
             {
                 RestorePreviewState();
                 TrickAnimationEditor.NotifyPreviewEnded();
@@ -1042,6 +1060,7 @@ namespace rowemod.Mods
 
         public static void OnTricksTabExited()
         {
+            CalibrationOpen = false;
             _tricksTabActive = false;
             _pickerOpen = false;
             _previewEnabled = false;
@@ -1776,18 +1795,7 @@ namespace rowemod.Mods
                 padding = new RectOffset(10, 10, 3, 3),
                 margin = new RectOffset(4, 0, 0, 0)
             };
-            _pillOn = new GUIStyle(Menu.UiPillStyle)
-            {
-                fontStyle = FontStyle.Bold
-            };
-            Texture2D activeGreen = Menu.MakeRoundedTex(64, 24, new Color(0.08f, 0.30f, 0.16f, 0.98f), 7, 1, new Color(0.28f, 1f, 0.48f, 0.62f));
-            Texture2D activeGreenHover = Menu.MakeRoundedTex(64, 24, new Color(0.11f, 0.38f, 0.20f, 0.99f), 7, 1, new Color(0.36f, 1f, 0.56f, 0.78f));
-            _pillOn.normal.background = activeGreen;
-            _pillOn.hover.background = activeGreenHover;
-            _pillOn.active.background = activeGreen;
-            _pillOn.normal.textColor = new Color(0.90f, 1f, 0.93f, 1f);
-            _pillOn.hover.textColor = Color.white;
-            _pillOn.active.textColor = Color.white;
+            _pillOn = new GUIStyle(Menu.UiPillActiveStyle);
             _positiveButton = new GUIStyle(_pillOn)
             {
                 padding = new RectOffset(12, 12, 5, 5)
@@ -1868,18 +1876,11 @@ namespace rowemod.Mods
                 padding = new RectOffset(0, 4, 2, 2)
             };
 
-            _setBlock = new GUIStyle(GUIStyle.none)
+            _setBlock = new GUIStyle(Menu.UiPanelAltStyle)
             {
                 padding = new RectOffset(8, 8, 8, 9),
-                margin = new RectOffset(0, 0, 0, 8)
+                margin = new RectOffset(0, 0, 0, 6)
             };
-            _setBlock.normal.background = Menu.MakeRoundedTex(
-                64,
-                32,
-                new Color(0.055f, 0.065f, 0.082f, 0.68f),
-                7,
-                1,
-                new Color(1f, 1f, 1f, 0.07f));
 
             _setHeaderButton = new GUIStyle(Menu.UiHeaderStyle)
             {
@@ -1920,21 +1921,13 @@ namespace rowemod.Mods
                 new Color(0.48f, 0.72f, 0.92f, 0.52f));
             _controllerTriggerBadge.normal.textColor = new Color(0.84f, 0.93f, 1f, 1f);
 
-            _rowStrip = new GUIStyle(GUIStyle.none)
+            _rowStrip = new GUIStyle(Menu.UiPanelStyle)
             {
                 padding = new RectOffset(5, 5, 3, 3),
                 margin = new RectOffset(0, 0, 1, 1)
             };
-            _rowStrip.normal.background = Menu.MakeRoundedTex(
-                64,
-                26,
-                new Color(0.065f, 0.075f, 0.095f, 0.94f),
-                5,
-                1,
-                new Color(1f, 1f, 1f, 0.075f));
-
             _rowStripSelected = new GUIStyle(_rowStrip);
-            _rowStripSelected.normal.background = Menu.MakeRoundedTex(64, 30, new Color(0.07f, 0.26f, 0.14f, 0.92f), 6, 1, new Color(0.22f, 0.95f, 0.42f, 0.58f));
+            _rowStripSelected.normal.background = Menu.UiRowButtonSelectedStyle.normal.background;
 
             _directionBadge = new GUIStyle(Menu.UiBadgeStyle)
             {
@@ -1947,8 +1940,8 @@ namespace rowemod.Mods
             _directionBadge.normal.background = Menu.MakeRoundedTex(48, 24, new Color(0.075f, 0.08f, 0.092f, 0.98f), 6, 1, new Color(0.62f, 0.67f, 0.74f, 0.24f));
 
             _directionBadgeSelected = new GUIStyle(_directionBadge);
-            _directionBadgeSelected.normal.textColor = new Color(0.9f, 1f, 0.92f, 1f);
-            _directionBadgeSelected.normal.background = Menu.MakeRoundedTex(48, 24, new Color(0.08f, 0.30f, 0.16f, 0.98f), 6, 1, new Color(0.28f, 1f, 0.48f, 0.62f));
+            _directionBadgeSelected.normal.textColor = _pillOn.normal.textColor;
+            _directionBadgeSelected.normal.background = _pillOn.normal.background;
 
             _emptyState = new GUIStyle(Menu.UiMutedWrappedStyle)
             {
@@ -1978,7 +1971,7 @@ namespace rowemod.Mods
                 _originalRefs[setKey] = originals;
                 _configuredRefs[setKey] = (UnityEngine.Object?[])originals.Clone();
                 _trickEnabled[setKey] = flags;
-                if (!_foldouts.ContainsKey(setKey)) _foldouts[setKey] = true;
+
             }
             else if (!_configuredRefs.ContainsKey(setKey) &&
                      _originalRefs.TryGetValue(setKey, out var originals))
@@ -2157,7 +2150,7 @@ namespace rowemod.Mods
         {
             if (rTrickSetData == null) return;
             foreach (var s in rTrickSetData)
-                if (s != null) _foldouts[s.name] = open;
+                if (s != null) (string.IsNullOrWhiteSpace(_uiSearch) ? _foldouts : _searchFoldouts)[s.name] = open;
         }
 
         private struct GUIContentColor : System.IDisposable

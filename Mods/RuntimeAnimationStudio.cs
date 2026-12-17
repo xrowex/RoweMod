@@ -38,6 +38,7 @@ namespace rowemod.Mods
         private static int libraryTab, targetTab;
         private static bool selectedKeysOnly = true;
         private static bool textInputFocused;
+        private static StudioPreviewStage.PoseFrame poseClipboard;
         private static Vector2 libraryScroll, targetScroll;
         private static readonly string[] Phases = { "Enter", "Loop", "Tweak", "Exit" };
         internal static bool OwnsScene(string name) => name == StudioPreviewStage.SceneName;
@@ -127,7 +128,12 @@ namespace rowemod.Mods
             blendSliderPhase = -1;
         }
         private static float FullTime => sequence.Start(Phase) + Time * sequence.Length(Phase);
-        private static float Snap(float normalized) => Mathf.Clamp01(Mathf.Round(normalized * Duration * FrameRate) / Mathf.Max(1, Duration * FrameRate));
+        private static float Snap(float normalized)
+        {
+            if (normalized <= 0f) return 0f;
+            if (normalized >= 1f) return 1f;
+            return Mathf.Clamp01(Mathf.Round(normalized * Duration * FrameRate) / Mathf.Max(1, Duration * FrameRate));
+        }
         private static void JumpKey(int direction)
         {
             if (draftChanged) { Status = "Set a key or discard the unkeyed pose first."; return; }
@@ -223,6 +229,47 @@ namespace rowemod.Mods
         private static bool CanCopyEndToExit => Working != null && Stage != null && Phase < 3 &&
             !draftChanged && !confirmDiscard && Source?.Clip(Phase, false) != null && Source.Clip(3, false) != null;
 
+        private static void CopyPose()
+        {
+            if (Working == null || Stage == null || Source?.Clip(Phase, false) == null) return;
+            playing = false;
+            try
+            {
+                poseClipboard = Stage.CaptureFrame(Source, Working, Phase, Time, SelectedTarget, draftChanged ? draft : null);
+                Status = $"Copied {Source.Name} / {Phases[Phase]} at {Time * Duration:0.00} s. Move the playhead and press Ctrl+V to paste.";
+            }
+            catch (Exception ex)
+            {
+                Status = "Could not copy pose. " + ex.Message;
+                Log.Warning("[AnimationStudio] " + Status);
+            }
+        }
+
+        private static void PastePose()
+        {
+            if (Working == null || Stage == null || Source?.Clip(Phase, false) == null) return;
+            if (poseClipboard == null) { Status = "Copy a pose with Ctrl+C first."; return; }
+            if (draftChanged) { Status = "Set a key or discard the unkeyed pose before pasting."; return; }
+            playing = false;
+            var copy = Working.Copy();
+            try
+            {
+                Stage.PasteFrame(Source, copy, Phase, Time, poseClipboard);
+                string error = copy.Validate();
+                if (error != null) { Status = "Could not paste pose. " + error; return; }
+                Remember();
+                Working = copy;
+                dirty = true;
+                SyncDraft();
+                Status = $"Pasted pose into {Phases[Phase]} at {Time * Duration:0.00} s.";
+            }
+            catch (Exception ex)
+            {
+                Status = "Could not paste pose. " + ex.Message;
+                Log.Warning("[AnimationStudio] " + Status);
+            }
+        }
+
         private static void CopyEndToExit()
         {
             if (!CanCopyEndToExit) return;
@@ -293,6 +340,9 @@ namespace rowemod.Mods
             Remember(); Working.Keys.RemoveAll(k => k.Phase == Phase && k.Target == SelectedTarget && Mathf.Abs(k.Time - Time) < .0001f);
             int limb = Array.IndexOf(StudioTargets.Effectors, SelectedTarget);
             if (limb >= 0) Working.Contacts.RemoveAll(k => k.Phase == Phase && k.Limb == limb && Mathf.Abs(k.Time - Time) < .0001f);
+            int branch = StudioTargets.BranchLimb(SelectedTarget);
+            if (branch >= 0 && Working.RagdollRoot(Phase, branch) == SelectedTarget)
+                Working.RemoveRagdollKey(Phase, branch, Time);
             dirty = true; SyncDraft();
         }
         internal static bool Save()
@@ -356,6 +406,8 @@ namespace rowemod.Mods
             bool ctrl = keyboard.leftCtrlKey.isPressed || keyboard.rightCtrlKey.isPressed;
             if (!confirmDiscard && ctrl && keyboard.sKey.wasPressedThisFrame) Save();
             if (textInputFocused || confirmDiscard || Source == null) return;
+            if (ctrl && keyboard.cKey.wasPressedThisFrame) CopyPose();
+            if (ctrl && keyboard.vKey.wasPressedThisFrame) PastePose();
             if (keyboard.spaceKey.wasPressedThisFrame && Source != null) TogglePreview();
             if (keyboard.kKey.wasPressedThisFrame) KeyPose();
             if (keyboard.deleteKey.wasPressedThisFrame) DeleteKey();

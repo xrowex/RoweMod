@@ -19,8 +19,45 @@ static class Program
         Memory.rMbCharacter = new GameObject(); Memory.vehicleController=null;
         Memory.playerInputBehaviour = new FakePlayerInput { _hasInputAuthority=true, _mannyInputHoldPoint=Point(.2f), _noseyInputHoldPoint=Point(.1f) };
     }
+    static void CheckCalibration()
+    {
+        var settings = new TrickCalibration();
+        Check(!settings.enabled && settings.profiles.Length == 3, "opt-in, independent profiles");
+        var p = settings.Current;
+        Check(p.Resolve(0, 0) == -1 && p.Resolve(.85f, 0) == -1, "neutral and partial throw");
+        Check(p.Resolve(.95f, .26f) == 2 && p.Resolve(-.95f, .26f) == 6, "symmetric horizontal zones");
+        var bins = new int[8];
+        for (int i = 0; i < 3600; i++)
+        {
+            float angle = (i + .5f) * MathF.PI / 1800f;
+            int result = p.Resolve(MathF.Sin(angle), MathF.Cos(angle));
+            Check(result == ((i + 225) / 450) % 8, "clockwise sector and wrap at " + i);
+            bins[result]++;
+        }
+        Check(bins.All(n => n == 450), "equal default widths");
+        p.horizontal = 65;
+        Check(p.Diagonal == 35 && p.Resolve(.88f,.47f) == 2, "wider side sectors");
+        p.vertical = 65;
+        Check(p.Diagonal == 25 && p.Resolve(.47f,-.88f) == 4, "wider vertical sectors");
+        p.deadX = 5;
+        Check(p.Resolve(.07f,0) == 2 && p.Resolve(0,.07f) == -1, "independent cutoffs");
+        p.gainY = 180;
+        Check(p.Resolve(.88f,.47f) == 1 && p.Resolve(0,.6f) == 0, "vertical sensitivity");
+        p.gainX = 50;
+        p.deadX = 99;
+        Check(p.Resolve(1,0) == 2, "full travel remains usable");
+        settings.selected = 2;
+        Check(settings.Current.deadX == 90 && settings.Current.horizontal == 45, "profiles are independent");
+        settings.selected = -1;
+        settings.profiles = new StickProfile[] { new() { deadX = float.NaN, gainY = 999, name = null }, null };
+        settings.Normalize();
+        Check(settings.selected == 0 && settings.Current.deadX == 90 && settings.Current.gainY == 180 &&
+            settings.profiles.Length == 3 && settings.profiles.All(x => x?.name != null), "invalid config recovers");
+    }
+
     static void Main()
     {
+        CheckCalibration();
         string[] stock = { "Left Shoulder Right Trigger", "Right Shoulder Left Trigger", "Left Right Shoulder", "Left Shoulder", "Right Shoulder", "Left Right Trigger", "Left Trigger", "Right Trigger" };
         string[] actions = { "LS RT", "RS LT", "LS RS", "LS", "RS", "LT RT", "LT", "RT" };
         Check(stock.Select(TrickPresetCompatibility.SetIdentity).Distinct().Count()==8, "all eight input combinations keep distinct identities");
@@ -86,6 +123,6 @@ static class Program
             Check(TrickRuntimeContext.LocalInputAction(i)==action, "every native input action including LT/RT is read from the local owner");
         }
         ManualActivationControl.Release();
-        Console.WriteLine($"PASS: {checks} trick-key, local-refresh, eight-action, and manual-activation checks. Stubbed game objects; physical trigger/riding acceptance remains pending.");
+        Console.WriteLine($"PASS: {checks} calibration, trick-key, local-refresh, eight-action, and manual-activation checks. Stubbed game objects; physical trigger/riding acceptance remains pending.");
     }
 }

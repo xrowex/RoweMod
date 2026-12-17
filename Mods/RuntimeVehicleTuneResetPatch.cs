@@ -50,6 +50,10 @@ namespace rowemod.Mods
         private static bool _flipSystemMissingLogged;
         private static bool _customOpen;
         private static bool _embeddedInitialized;
+        private static bool _allSettingsExpanded;
+        private static bool _flipSystemChecked;
+
+        internal static void OnVehiclePageOpened() => _embeddedInitialized = false;
         private static bool _embeddedMode;
         private static bool _loggedInspector;
         private static Rect _windowRect;
@@ -59,6 +63,7 @@ namespace rowemod.Mods
         private static string _newPresetName = string.Empty;
         private static int _selectedPresetIndex;
         private static string _loadedPresetName;
+        private static readonly Menu.BrowserList<List<string>> Presets = new(_ => RuntimeVehicleTunePreset.GetAvailablePresets());
         private static bool _presetsExpanded = true;
         private static bool _flipSystemExpanded = true;
         private static bool _flipDynamicsExpanded;
@@ -164,6 +169,8 @@ namespace rowemod.Mods
             _flipSystemMissingLogged = false;
             _customOpen = false;
             _embeddedInitialized = false;
+            _allSettingsExpanded = false;
+            _flipSystemChecked = false;
             _embeddedMode = false;
             _loggedInspector = false;
             _windowRect = default;
@@ -487,6 +494,7 @@ namespace rowemod.Mods
                     RuntimeVehicleTunePreset preset = CapturePreset(menu, presetName);
                     if (preset != null && RuntimeVehicleTunePreset.Save(preset))
                     {
+                        Presets.Invalidate();
                         _loadedPresetName = preset.name;
                         _newPresetName = string.Empty;
                         GUI.FocusControl(null);
@@ -513,7 +521,7 @@ namespace rowemod.Mods
 
             if (_presetsExpanded)
             {
-                List<string> presets = RuntimeVehicleTunePreset.GetAvailablePresets();
+                List<string> presets = Presets.Get();
                 if (presets.Count == 0)
                 {
                     GUILayout.Label("No vehicle presets saved yet.", _mutedStyle);
@@ -546,6 +554,7 @@ namespace rowemod.Mods
                             if (RuntimeVehicleTunePreset.Delete(presetName))
                             {
                                 deleted = true;
+                                Presets.Invalidate();
                                 if (string.Equals(_loadedPresetName, presetName, StringComparison.OrdinalIgnoreCase))
                                     _loadedPresetName = null;
                                 _selectedPresetIndex = Mathf.Max(0, _selectedPresetIndex - 1);
@@ -1390,6 +1399,52 @@ namespace rowemod.Mods
             return true;
         }
 
+        // Cache metadata, never live values. Search previously crossed the IL2CPP
+        // boundary twice per field (including nonmatches) on every Layout and Repaint.
+        private sealed class InspectorField
+        {
+            public Il2CppFieldInfo Field;
+            public Il2CppType Type;
+            public string Label;
+            public string Path;
+            public bool Leaf;
+            public bool ReadOnly;
+        }
+
+        private static readonly Dictionary<(string, IntPtr), List<InspectorField>> InspectorFields = new();
+
+        private static List<InspectorField> GetInspectorFields(RuntimeVehicleTuneMenu menu, string parent, Il2CppType type)
+        {
+            var key = (parent, type.Pointer);
+            if (InspectorFields.TryGetValue(key, out var result))
+                return result;
+
+            result = new List<InspectorField>();
+            var fields = menu.GetEditableFields(type);
+            if (fields == null)
+                return result;
+            foreach (var field in fields)
+            {
+                if (field == null)
+                    continue;
+
+                string label = RuntimeVehicleTuneMenu.Nicify(field.Name);
+                var fieldType = field.FieldType;
+                bool leaf = IsEditableLeaf(fieldType);
+                result.Add(new InspectorField
+                {
+                    Field = field,
+                    Type = fieldType,
+                    Label = label,
+                    Path = string.IsNullOrEmpty(parent) ? label : $"{parent}/{label}",
+                    Leaf = leaf,
+                    ReadOnly = !leaf && IsLabelOnlyType(fieldType)
+                });
+            }
+            InspectorFields[key] = result;
+            return result;
+        }
+
         private static bool DrawObjectEditor(
             RuntimeVehicleTuneMenu menu,
             string parentPath,
@@ -1401,30 +1456,23 @@ namespace rowemod.Mods
             if (currentTarget == null || defaultTarget == null || type == null || depth > MaxObjectDepth)
                 return false;
 
-            var fields = menu.GetEditableFields(type);
-            if (fields == null)
-                return false;
-
             bool changed = false;
             bool searching = !string.IsNullOrWhiteSpace(_search);
 
-            for (int i = 0; i < fields.Length; i++)
+            foreach (var item in GetInspectorFields(menu, parentPath, type))
             {
-                Il2CppFieldInfo field = fields[i];
-                if (field == null)
+                string path = item.Path;
+                bool matches = !searching || path.IndexOf(_search, StringComparison.OrdinalIgnoreCase) >= 0;
+                if (!matches && (item.Leaf || item.ReadOnly))
                     continue;
 
-                string label = RuntimeVehicleTuneMenu.Nicify(field.Name);
-                string path = string.IsNullOrEmpty(parentPath) ? label : $"{parentPath}/{label}";
-                Il2CppType fieldType = field.FieldType;
+                var field = item.Field;
+                var fieldType = item.Type;
+                string label = item.Label;
                 Il2CppObject currentValue = field.GetValue(currentTarget);
-                Il2CppObject defaultValue = field.GetValue(defaultTarget);
-
-                if (IsEditableLeaf(fieldType))
+                if (item.Leaf)
                 {
-                    if (searching && path.IndexOf(_search, StringComparison.OrdinalIgnoreCase) < 0)
-                        continue;
-
+                    Il2CppObject defaultValue = field.GetValue(defaultTarget);
                     if (DrawLeafRow(field, path, label, currentValue, defaultValue, depth, out Il2CppObject nextValue))
                     {
                         field.SetValue(currentTarget, nextValue);
@@ -1433,9 +1481,9 @@ namespace rowemod.Mods
                     continue;
                 }
 
-                if (currentValue == null || IsLabelOnlyType(fieldType))
+                if (currentValue == null || item.ReadOnly)
                 {
-                    if (!searching || path.IndexOf(_search, StringComparison.OrdinalIgnoreCase) >= 0)
+                    if (matches)
                         DrawReadOnlyRow(label, currentValue, depth);
                     continue;
                 }
@@ -1462,14 +1510,14 @@ namespace rowemod.Mods
                     GUILayout.EndHorizontal();
                 }
 
-                if (!expanded || depth >= MaxObjectDepth || defaultValue == null)
+                if (!expanded || depth >= MaxObjectDepth)
                     continue;
 
                 bool childChanged = DrawObjectEditor(
                     menu,
                     path,
                     currentValue,
-                    defaultValue,
+                    field.GetValue(defaultTarget),
                     fieldType,
                     depth + 1);
                 if (!childChanged)
@@ -2131,7 +2179,9 @@ namespace rowemod.Mods
 
         private static void RefreshFlipSystem()
         {
+            // The component is optional. Cache absence until page entry, vehicle refresh or scene reset.
             OnePointOhFlipSystem system = UnityEngine.Object.FindObjectOfType<OnePointOhFlipSystem>();
+            _flipSystemChecked = true;
             if (system == null)
             {
                 _flipSystem = null;
@@ -2210,7 +2260,7 @@ namespace rowemod.Mods
 
         private static bool DrawFlipSystemEditor()
         {
-            if (_flipSystem == null || _flipSystemDefaults == null)
+            if (!_flipSystemChecked || (_flipSystem == null && _flipSystemDefaults != null))
                 RefreshFlipSystem();
 
             if (_flipSystem == null || _flipSystemDefaults == null)
@@ -2428,13 +2478,14 @@ namespace rowemod.Mods
                     GUILayout.Space(8f);
                     changed |= DrawLiveVehicleSystems(menu);
                     GUILayout.Space(8f);
-                    changed |= DrawObjectEditor(
-                        menu,
-                        string.Empty,
-                        menu._currentSettings,
-                        _defaultSettings,
-                        rootType,
-                        0);
+                    bool searching = !string.IsNullOrWhiteSpace(_search);
+                    if (!searching)
+                        _allSettingsExpanded = Menu.ModernFoldout("All Vehicle Settings", _allSettingsExpanded);
+                    if (searching || _allSettingsExpanded)
+                    {
+                        changed |= DrawObjectEditor(menu, string.Empty, menu._currentSettings,
+                            _defaultSettings, rootType, 0);
+                    }
 
                     if (changed)
                         ApplyChanges(menu);
@@ -2915,6 +2966,7 @@ namespace rowemod.Mods
 
         private static void ReleaseDefaultSnapshot()
         {
+            InspectorFields.Clear();
             if (_defaultSettings != null)
                 UnityEngine.Object.Destroy(_defaultSettings);
             if (_defaultTransitionSettings != null)
