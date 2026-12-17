@@ -18,14 +18,14 @@ using Il2CppSteamworks;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
 
-[assembly: MelonInfo(typeof(rowemod.Main), "rowemod", "3.3.26", "rowe & nolew & holo & 8bitt", null)]
+[assembly: MelonInfo(typeof(rowemod.Main), "rowemod", "3.3.27", "rowe & nolew & holo & 8bitt", null)]
 [assembly: MelonGame("Mash Games", "BMX Streets")]
 [assembly: HarmonyDontPatchAll]
 namespace rowemod
 {
     public class Main : MelonMod
     {
-        public const string ModVersion = "3.3.26";
+        public const string ModVersion = "3.3.27";
         private static readonly bool EnablePieMenu = true;
         public static bool playableSceneLoaded = false;
         public static bool IsGameMainMenuActive = true;
@@ -239,6 +239,7 @@ namespace rowemod
             RiderStyleEditor.OnSceneInitialized(isGameplayScene);
             BikeOnlyStance.OnSceneInitialized(isGameplayScene);
             MainMenuCharacterPreview.OnSceneInitialized(sceneName);
+            StockRiderBody.OnSceneChanged();
             ReplayCameraLight.OnSceneInitialized();
             GraphicsEnvironmentController.OnSceneInitialized();
             Menu.NotifySceneInitialized();
@@ -320,6 +321,7 @@ namespace rowemod
         {
             if (SteamUserManager.LastAccessDeniedByBan)
             {
+                StockRiderBody.Release();
                 ReleaseRuntimeContributions();
                 _startupAccessGranted = false;
                 _showStartupBlockedWarning = true;
@@ -338,6 +340,7 @@ namespace rowemod
             {
                 if (isOpen)
                     SetRoweModMenuOpen(false);
+                StockRiderBody.Release();
                 ReleaseRuntimeContributions();
                 return;
             }
@@ -355,6 +358,7 @@ namespace rowemod
                 DebugTools.Update();
 
             MainMenuCharacterPreview.Update();
+            StockRiderBody.Update();
             PegSparks.Update();
             if (playableSceneLoaded && rMbCharacter)
                 PhysicsValueControl.Update();
@@ -898,6 +902,7 @@ namespace rowemod
             RuntimeAnimationStudio.CloseNow();
             StudioRuntimePlayer.Restore();
             _unityExplorerCursorCompatibilityEnabled = false;
+            StockRiderBody.Release();
             ReleaseRuntimeContributions();
             TrickAnimationEditor.Cleanup();
             TrickTweakGuard.Cleanup();

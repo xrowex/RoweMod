@@ -1,8 +1,8 @@
 {
-  "version": "3.3.26",
+  "version": "3.3.27",
   "downloadUrl": "https://raw.githubusercontent.com/xrowex/RoweMod/master/DLL/rowemod.dll",
-  "sha256": "d57c9b6ebd6c44255810596a764405ae83fd3eb5cbe6cedc09ab09f62ae33b5a",
-  "notesUrl": "https://github.com/xrowex/RoweMod/releases/tag/v3.3.26",
-  "patchNotes": "Tuck Up frame edits now use the bike’s steering hinge during gameplay. Rider and bike pose edits follow the game’s blend between trick phases.",
+  "sha256": "72121a0ad6134cd6fbfa5458d59a2a41e3e4de1eacbd13b587ab81556e44312f",
+  "notesUrl": "https://github.com/xrowex/RoweMod/releases/tag/v3.3.27",
+  "patchNotes": "Restores missing arms and hands on nine stock riders and fixes Devon’s white arms. Each rider uses their own skin texture and tattoos in the menu and while riding.",
   "requiredGameVersion": ""
 }

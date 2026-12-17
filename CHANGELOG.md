@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.3.27
+
+- Restored missing arms and hands for Bruno Hoffman, Sean Burns, Chase Hawk, Corey Walsh, Dakota Roche, Dan Lacey, Maxime Charveron, Ryan Williams and Sean Ricany.
+- Fixed Devon Smillie’s white arms and missing wrist detail. Stock riders use their own skin textures and tattoos in the character menu and while riding.
+- The fix uses assets already installed with BMX Streets. It leaves custom riders and saved outfits alone.
+
 ## 3.3.26
 
 - Fixed the large bike frame shift between Animation Studio and gameplay on edited Tuck Up variations. Frame edits use the bike’s steering hinge during gameplay, so the bars follow the frame.
